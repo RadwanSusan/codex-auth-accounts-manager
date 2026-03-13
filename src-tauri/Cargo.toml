@@ -1,0 +1,29 @@
+[package]
+name = "codex-auth-accounts-manager"
+version = "0.1.0"
+description = "Experimental Codex multi-profile manager for Windows and WSL"
+authors = ["Codex"]
+edition = "2021"
+
+[lib]
+name = "codex_auth_accounts_manager_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6.0"
+keyring = "3.6"
+rusqlite = { version = "0.33", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tauri = { version = "2", features = [] }
+thiserror = "2.0"
+uuid = { version = "1.15", features = ["serde", "v4"] }
+walkdir = "2.5"
+which = "7.0"
+

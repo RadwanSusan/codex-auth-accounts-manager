@@ -1,0 +1,440 @@
+:root {
+  color-scheme: dark;
+  --bg: #131313;
+  --bg-soft: #1b1a17;
+  --panel: #211d18;
+  --panel-strong: #2b251d;
+  --line: rgba(255, 244, 228, 0.12);
+  --text: #f6ebdd;
+  --muted: #c6b59d;
+  --accent: #d58f36;
+  --accent-strong: #f0b562;
+  --danger: #ef7d61;
+  --good: #80c39b;
+  --warn: #d6b56e;
+  --shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
+  font-family: "Segoe UI", "SF Pro Display", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at top left, rgba(213, 143, 54, 0.2), transparent 36%),
+    radial-gradient(circle at top right, rgba(128, 195, 155, 0.12), transparent 28%),
+    linear-gradient(160deg, #100f0d 0%, #191613 38%, #120f0d 100%);
+  color: var(--text);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 0.82rem 1.15rem;
+  cursor: pointer;
+  background: linear-gradient(120deg, var(--accent) 0%, var(--accent-strong) 100%);
+  color: #16110a;
+  font-weight: 700;
+  transition:
+    transform 150ms ease,
+    box-shadow 150ms ease,
+    opacity 150ms ease;
+}
+
+button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 12px 26px rgba(213, 143, 54, 0.24);
+}
+
+button.secondary {
+  background: transparent;
+  border-color: var(--line);
+  color: var(--text);
+  box-shadow: none;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+input,
+select,
+textarea {
+  width: 100%;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text);
+  padding: 0.9rem 1rem;
+}
+
+textarea {
+  resize: vertical;
+}
+
+code {
+  font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  word-break: break-all;
+  color: #f7d4a0;
+}
+
+.app-shell {
+  width: min(1440px, calc(100vw - 2rem));
+  margin: 0 auto;
+  padding: 1.25rem 0 3rem;
+}
+
+.hero,
+.panel,
+.environment-panel,
+.profile-card {
+  background: linear-gradient(180deg, rgba(37, 31, 24, 0.96), rgba(26, 22, 18, 0.96));
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+
+.hero {
+  border-radius: 34px;
+  padding: 2rem;
+  display: grid;
+  grid-template-columns: 1.8fr 0.9fr;
+  gap: 1.5rem;
+  overflow: hidden;
+}
+
+.hero h1 {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(2.5rem, 5vw, 4.4rem);
+  line-height: 0.96;
+  margin: 0.25rem 0 0.85rem;
+  max-width: 11ch;
+}
+
+.hero-copy {
+  color: var(--muted);
+  max-width: 66ch;
+  line-height: 1.6;
+}
+
+.hero-status {
+  display: grid;
+  gap: 1rem;
+  align-self: end;
+}
+
+.hero-status > div,
+.environment-card,
+.executable-card,
+.session-card,
+.activity-item {
+  padding: 1rem;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.hero-status span,
+.profile-meta span,
+.storage-grid span,
+.path-grid span,
+.environment-card span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.82rem;
+  margin-bottom: 0.3rem;
+}
+
+.hero-status strong {
+  font-size: 1.5rem;
+}
+
+.eyebrow {
+  margin: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  font-size: 0.74rem;
+  color: var(--accent-strong);
+}
+
+.banner {
+  margin-top: 1rem;
+  border-radius: 18px;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+}
+
+.banner.error {
+  background: rgba(239, 125, 97, 0.14);
+  border-color: rgba(239, 125, 97, 0.3);
+}
+
+.banner.success {
+  background: rgba(128, 195, 155, 0.14);
+  border-color: rgba(128, 195, 155, 0.3);
+}
+
+.banner.neutral {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.environment-panel,
+.panel,
+.profiles-section {
+  border-radius: 30px;
+  padding: 1.5rem;
+  margin-top: 1rem;
+}
+
+.panel-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: flex-start;
+  margin-bottom: 1.25rem;
+}
+
+.panel-header.compact {
+  margin-bottom: 0.85rem;
+}
+
+.panel-header h2,
+.panel-header h3 {
+  margin: 0.25rem 0 0;
+}
+
+.toolbar,
+.two-column,
+.environment-grid,
+.executables-grid,
+.profiles-grid,
+.profile-meta,
+.path-grid,
+.storage-grid,
+.action-grid,
+.token-grid {
+  display: grid;
+  gap: 1rem;
+}
+
+.toolbar {
+  grid-auto-flow: column;
+  justify-content: end;
+}
+
+.environment-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.executables-grid {
+  margin-top: 1rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.two-column {
+  grid-template-columns: 1.15fr 0.85fr;
+}
+
+.field {
+  display: grid;
+  gap: 0.45rem;
+  margin-bottom: 1rem;
+}
+
+.field span {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.divider {
+  height: 1px;
+  background: var(--line);
+  margin: 1rem 0 1.15rem;
+}
+
+.profiles-grid {
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+}
+
+.profile-card {
+  border-radius: 28px;
+  padding: 1.25rem;
+  display: grid;
+  gap: 1rem;
+}
+
+.profile-card.active {
+  outline: 1px solid rgba(240, 181, 98, 0.7);
+}
+
+.profile-card-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: flex-start;
+}
+
+.profile-card h3 {
+  margin: 0.3rem 0 0;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 0.38rem 0.7rem;
+  font-size: 0.8rem;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.pill.good {
+  background: rgba(128, 195, 155, 0.14);
+  color: #cbeed7;
+}
+
+.pill.warn {
+  background: rgba(214, 181, 110, 0.14);
+  color: #f3deb4;
+}
+
+.pill.danger {
+  background: rgba(239, 125, 97, 0.16);
+  color: #ffd2c9;
+}
+
+.pill.neutral {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+}
+
+.profile-meta {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.path-grid,
+.storage-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.limit-bars {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.limit-row {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.limit-row-header,
+.limit-row-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.bar-track {
+  width: 100%;
+  height: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.bar-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--accent-strong));
+}
+
+.empty-state {
+  border: 1px dashed var(--line);
+  border-radius: 22px;
+  padding: 1.25rem;
+  color: var(--muted);
+}
+
+.empty-state.large {
+  margin-top: 1rem;
+  min-height: 220px;
+  display: grid;
+  place-items: center;
+}
+
+.empty-state.subtle {
+  padding: 0.9rem;
+}
+
+.session-list,
+.activity-list {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.session-card p,
+.executable-card p,
+.activity-item p {
+  margin: 0.4rem 0 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.activity-item span {
+  display: inline-block;
+  margin-top: 0.6rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+@media (max-width: 1100px) {
+  .hero,
+  .two-column,
+  .environment-grid,
+  .executables-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .toolbar {
+    grid-auto-flow: row;
+    justify-content: stretch;
+  }
+}
+
+@media (max-width: 720px) {
+  .app-shell {
+    width: min(100vw, calc(100vw - 1rem));
+    padding: 0.5rem 0 2rem;
+  }
+
+  .hero,
+  .environment-panel,
+  .panel,
+  .profiles-section,
+  .profile-card {
+    border-radius: 24px;
+  }
+
+  .profile-meta,
+  .path-grid,
+  .storage-grid,
+  .action-grid,
+  .token-grid {
+    grid-template-columns: 1fr;
+  }
+}
