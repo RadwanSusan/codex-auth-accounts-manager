@@ -204,6 +204,13 @@ pub struct ActionResponse<T> {
     pub data: T,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BeginChatgptLoginResult {
+    pub profile: Profile,
+    pub login_started: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthPayload {

@@ -10,22 +10,6 @@ use crate::models::Profile;
 use crate::models::RateLimitSnapshotRecord;
 use crate::models::SnapshotSource;
 
-pub fn refresh_profile_limits(
-    database: &Database,
-    profile: &Profile,
-    windows_home: &Path,
-    wsl_home_windows_path: &Path,
-) -> Result<Vec<RateLimitSnapshotRecord>> {
-    refresh_profile_limits_from_homes(
-        database,
-        profile,
-        &[
-            windows_home.to_path_buf(),
-            wsl_home_windows_path.to_path_buf(),
-        ],
-    )
-}
-
 pub fn refresh_profile_limits_from_homes(
     database: &Database,
     profile: &Profile,
@@ -211,11 +195,6 @@ fn string_field(map: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<S
 fn integer_field(map: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<i64> {
     keys.iter()
         .find_map(|key| map.get(*key).and_then(Value::as_i64))
-}
-
-fn integer_field_from_nested(value: &Value, keys: &[&str]) -> Option<i64> {
-    let object = value.as_object()?;
-    integer_field(object, keys)
 }
 
 fn number_field(value: &Value, keys: &[&str]) -> Option<f64> {

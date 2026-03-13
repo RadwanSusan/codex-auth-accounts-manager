@@ -101,18 +101,14 @@ pub fn write_manager_config(
     Ok(())
 }
 
-fn replace_simple_top_level_key(
-    config_toml: &str,
-    key: &str,
-    value: Option<&str>,
-) -> String {
+fn replace_simple_top_level_key(config_toml: &str, key: &str, value: Option<&str>) -> String {
     let mut lines = Vec::new();
     let mut replaced = false;
 
     for line in config_toml.lines() {
         let trimmed = line.trim_start();
-        let is_match = trimmed.starts_with(key)
-            && trimmed[key.len()..].trim_start().starts_with('=');
+        let is_match =
+            trimmed.starts_with(key) && trimmed[key.len()..].trim_start().starts_with('=');
 
         if is_match {
             if !replaced {

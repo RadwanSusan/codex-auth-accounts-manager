@@ -15,7 +15,8 @@
         "title": "Codex Multi-Profile Manager",
         "width": 1540,
         "height": 980,
-        "resizable": true
+        "resizable": true,
+        "decorations": false
       }
     ],
     "security": {

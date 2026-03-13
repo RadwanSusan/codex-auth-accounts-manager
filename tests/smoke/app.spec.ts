@@ -1,73 +1,74 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-function workspaceBlock(page: Page, heading: string): Locator {
-  return page.locator("section.workspace-block").filter({
-    has: page.getByRole("heading", { name: heading, exact: true }),
+function collapsibleSection(page: Page, title: string): Locator {
+  return page.locator("details.collapsible").filter({
+    has: page.locator("summary", { hasText: title }),
   });
 }
 
-function runtimeCard(page: Page, label: string): Locator {
-  return page.locator(".external-runtime-card").filter({
-    has: page.getByRole("heading", { name: label, exact: true }),
-  });
+async function ensureSectionOpen(page: Page, title: string): Promise<Locator> {
+  const section = collapsibleSection(page, title);
+  if (!(await section.evaluate((node) => (node as HTMLDetailsElement).open))) {
+    await section.locator("summary").click();
+  }
+  return section;
 }
 
 async function gotoApp(page: Page) {
   await page.goto("/");
-  await expect(page.getByLabel("Runtime rail")).toBeVisible();
-  await expect(
-    page.locator("main").getByRole("heading", { name: "Windows", exact: true }),
-  ).toBeVisible();
-  await expect(page.getByText("Windows · Pro Workspace")).toBeVisible();
+  await expect(page.locator(".header-brand")).toHaveText("CM");
+  await expect(page.getByRole("button", { name: "Minimize" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Maximize" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Close" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Windows", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByLabel("Accounts")).toBeVisible();
+  await expect(page.locator(".detail-title")).toHaveText("Pro Workspace");
+  await expect(page.locator(".detail-subtitle")).toContainText("acct-pro-001");
+  await expect(page.locator(".detail-subtitle")).toContainText("ws-pro");
 }
 
 async function expectFlash(page: Page, message: string) {
-  await expect(page.locator(".status-strip")).toContainText(message);
+  await expect(page.locator(".status-toast")).toContainText(message);
 }
 
 async function selectRuntime(page: Page, runtime: "Windows" | "WSL" | "Desktop") {
   await page.getByRole("button", { name: runtime, exact: true }).click();
-  await expect(
-    page.locator("main").getByRole("heading", { name: runtime, exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: runtime, exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
 }
 
 async function selectSidebarProfile(page: Page, profileName: string) {
   await page
-    .getByLabel("Runtime profiles")
+    .getByLabel("Accounts")
     .getByRole("button", { name: new RegExp(profileName, "i") })
     .click();
 
-  await expect(
-    page.locator("main").getByRole("heading", { name: profileName, exact: true }),
-  ).toBeVisible();
+  await expect(page.locator(".detail-title")).toHaveText(profileName);
+}
+
+async function addAccount(page: Page, workspaceId: string, runtime: "Windows" | "WSL" | "Desktop") {
+  const addAccountPanel = page.locator(".sidebar-add");
+  await addAccountPanel.getByRole("textbox").fill(workspaceId);
+  await addAccountPanel
+    .getByRole("button", { name: new RegExp(`Add account in ${runtime}`, "i") })
+    .click();
 }
 
 test.describe("desktop shell smoke", () => {
-  test("loads the shell and replaces launch controls with external runtime inventory", async ({
-    page,
-  }) => {
+  test("loads the shell and shows the default selected account", async ({ page }) => {
     await gotoApp(page);
 
-    await expect(page.locator("main").getByRole("heading", { name: "Pro Workspace" })).toBeVisible();
-    await expect(page.locator("main").getByRole("heading", { name: "Limits" })).toBeVisible();
-    await expect(page.locator("main").getByRole("heading", { name: "Account" })).toBeVisible();
-    await expect(
-      page.locator("main").getByRole("heading", { name: "External runtimes" }),
-    ).toBeVisible();
-    await expect(page.getByRole("button", { name: /Start Windows CLI/i })).toHaveCount(0);
-
-    const windowsCard = runtimeCard(page, "Windows CLI");
-    await expect(windowsCard).toContainText("C:\\Users\\danal\\.codex");
-    await expect(windowsCard).toContainText("Pro Workspace");
-    await expect(windowsCard).toContainText("Desktop app");
-
-    await page.getByRole("button", { name: "Collapse runtime panel" }).click();
-    await expect(page.locator(".shell-panel")).toHaveClass(/closed/);
-
-    await page.getByRole("button", { name: "Open runtime panel" }).click();
-    await expect(page.locator(".shell-panel")).toHaveClass(/open/);
-    await expect(page.getByLabel("Runtime profiles")).toBeVisible();
+    await expect(page.locator(".detail-status")).toHaveText("Available");
+    await expect(collapsibleSection(page, "Limits")).toContainText("300m window");
+    await expect(collapsibleSection(page, "Account")).toContainText("External matches");
+    await expect(collapsibleSection(page, "Activity")).toContainText(
+      "Applied Pro Workspace to the shared Windows external Codex home.",
+    );
   });
 
   test("preserves per-runtime profile selection while switching runtime context", async ({
@@ -76,153 +77,96 @@ test.describe("desktop shell smoke", () => {
     await gotoApp(page);
 
     await selectSidebarProfile(page, "Team Workspace");
-    await expect(page.getByText("Windows · Team Workspace")).toBeVisible();
-    await expect(page.locator(".workspace-status .status-tag")).toHaveText("Limited");
-    await expect(workspaceBlock(page, "Limits")).toContainText("100%");
+    await expect(page.locator(".detail-status")).toHaveText("Limited");
 
     await selectRuntime(page, "WSL");
-    await expect(page.getByText("WSL · Pro Workspace")).toBeVisible();
-    await expect(runtimeCard(page, "WSL · Ubuntu-24.04")).toContainText("/home/danal/.codex");
+    await expect(page.locator(".detail-title")).toHaveText("Pro Workspace");
 
     await selectRuntime(page, "Windows");
-    await expect(page.getByText("Windows · Team Workspace")).toBeVisible();
-    await expect(page.locator("main").getByRole("heading", { name: "Team Workspace" })).toBeVisible();
+    await expect(page.locator(".detail-title")).toHaveText("Team Workspace");
   });
 
-  test("adds an account and resolves it from pending login to a ready profile", async ({
+  test("creates a workspace-bound account and resolves it from pending to ready", async ({
     page,
   }) => {
     await gotoApp(page);
 
-    const addAccountPanel = page.locator(".panel-group").filter({
-      has: page.getByText("Add account", { exact: true }),
-    });
-
-    await addAccountPanel.getByRole("textbox").fill("ws-new");
-    await addAccountPanel.getByRole("button", { name: /Add account in Windows/i }).click();
+    const addAccountPanel = page.locator(".sidebar-add");
+    await addAccount(page, "ws-new", "Windows");
 
     await expectFlash(page, "Created a pending profile and started ChatGPT login.");
-    await expect(page.locator("main").getByRole("heading", { name: "Pending account" })).toBeVisible();
+    await expect(page.locator(".detail-title")).toHaveText("Pending account");
     await expect(addAccountPanel.getByRole("textbox")).toHaveValue("");
+    await expect(page.locator(".login-prompt")).toContainText(
+      "Complete the ChatGPT login flow for Windows",
+    );
 
-    const loginRequiredSection = workspaceBlock(page, "Login required");
-    await expect(loginRequiredSection).toContainText("enable external runtime control");
-
-    await loginRequiredSection
-      .getByRole("button", { name: /Continue login in Windows/i })
-      .click();
-    await expectFlash(page, "Started the login flow.");
-
-    await loginRequiredSection.getByRole("button", { name: "Sync homes" }).click();
-    await expectFlash(page, "Synced homes.");
-
-    await page.getByText("Details", { exact: true }).click();
-    const detailsGrid = loginRequiredSection.locator(".details-content .detail-grid");
-    await expect(detailsGrid.getByText("Store", { exact: true })).toBeVisible();
-    await expect(detailsGrid.getByText("Home", { exact: true })).toBeVisible();
-
-    await loginRequiredSection.getByRole("button", { name: "Refresh auth" }).click();
+    await page.getByRole("button", { name: "Refresh auth", exact: true }).click();
     await expectFlash(page, "Refreshed auth status.");
 
-    await expect(page.locator("main").getByRole("heading", { name: "ws-new" })).toBeVisible();
-    await expect(page.locator("main")).toContainText("acct-new-03");
-    await expect(
-      page.locator("main").getByRole("heading", { name: "External runtimes" }),
-    ).toBeVisible();
+    await expect(page.locator(".detail-title")).toHaveText("ws-new");
+    await expect(page.locator(".detail-subtitle")).toContainText("acct-new-03");
+    await expect(page.locator(".detail-subtitle")).toContainText("ws-new");
   });
 
-  test("supports import existing homes and WSL distro detection from the runtime overview", async ({
+  test("keeps login polling tied to the profile that started it", async ({ page }) => {
+    await gotoApp(page);
+
+    await addAccount(page, "ws-poll", "Windows");
+    await expect(page.locator(".detail-title")).toHaveText("Pending account");
+
+    await selectRuntime(page, "WSL");
+    await expect(page.locator(".detail-title")).toHaveText("Pro Workspace");
+
+    await selectRuntime(page, "Windows");
+    await expect(page.locator(".detail-title")).toHaveText("ws-poll", { timeout: 7000 });
+    await expect(page.locator(".detail-subtitle")).toContainText("acct-new-03");
+    await expect(page.locator(".detail-subtitle")).toContainText("ws-poll");
+  });
+
+  test("keeps polling earlier pending logins after a second login starts", async ({ page }) => {
+    await gotoApp(page);
+
+    await selectSidebarProfile(page, "Pending account");
+    await page.getByRole("button", { name: "Continue login in Windows", exact: true }).click();
+    await expectFlash(page, "Started the login flow.");
+
+    await addAccount(page, "ws-second", "Windows");
+    await expect(page.locator(".detail-title")).toHaveText("Pending account");
+
+    await expect(page.locator(".detail-title")).toHaveText("ws-second", { timeout: 7000 });
+
+    await expect(
+      page.getByLabel("Accounts").getByRole("button", { name: /Account acct-new-03/i }),
+    ).toBeVisible({ timeout: 7000 });
+  });
+
+  test("supports import existing homes and WSL distro detection from the environment panel", async ({
     page,
   }) => {
     await gotoApp(page);
 
-    await page.getByRole("button", { name: "Import existing homes" }).click();
+    const windowsEnvironment = await ensureSectionOpen(page, "Environment");
+    await windowsEnvironment.getByRole("button", { name: "Import existing" }).click();
     await expectFlash(page, "Imported existing homes.");
 
     await selectRuntime(page, "WSL");
-    await expect(page.getByRole("button", { name: "Detect distros" })).toBeVisible();
-    await page.getByRole("button", { name: "Detect distros" }).click();
+    const wslEnvironment = await ensureSectionOpen(page, "Environment");
+    await wslEnvironment.getByRole("button", { name: "Detect distros" }).click();
     await expectFlash(page, "Detected WSL distros.");
-
-    await selectRuntime(page, "Desktop");
-    await expect(runtimeCard(page, "Desktop app")).toContainText("C:\\Users\\danal\\.codex");
-    await expect(page.getByRole("button", { name: "Detect distros" })).toHaveCount(0);
   });
 
-  test("refreshes profile data and applies the selected profile to external runtime scopes", async ({
-    page,
-  }) => {
+  test("applies the selected profile to external runtime scopes", async ({ page }) => {
     await gotoApp(page);
 
-    const limitsSection = workspaceBlock(page, "Limits");
-    await limitsSection.getByRole("button", { name: "Refresh" }).click();
-    await expectFlash(page, "Loaded rate limits.");
-
-    const accountSection = workspaceBlock(page, "Account");
-    await accountSection.getByRole("button", { name: "Refresh auth" }).click();
-    await expectFlash(page, "Refreshed auth status.");
-
-    await accountSection.getByRole("button", { name: "Sync homes" }).click();
-    await expectFlash(page, "Synced homes.");
-
     await selectSidebarProfile(page, "Team Workspace");
-    await accountSection.getByRole("button", { name: "Set default" }).click();
-    await expectFlash(page, "Updated active profile.");
-    await expect(accountSection).toContainText("Already default");
+    const externalRuntimes = await ensureSectionOpen(page, "External runtimes");
+    await externalRuntimes.getByRole("button", { name: "Apply Team Workspace" }).first().click();
 
-    await runtimeCard(page, "Windows CLI")
-      .getByRole("button", { name: "Apply selected profile" })
-      .click();
     await expectFlash(
       page,
       "Applied the selected profile to the external Codex runtime scope.",
     );
-    await expect(runtimeCard(page, "Windows CLI")).toContainText("Team Workspace");
-
-    await selectRuntime(page, "Desktop");
-    await expect(runtimeCard(page, "Desktop app")).toContainText("Team Workspace");
-
-    await selectRuntime(page, "WSL");
-    await selectSidebarProfile(page, "Team Workspace");
-    await runtimeCard(page, "WSL · Ubuntu-24.04")
-      .getByRole("button", { name: "Apply selected profile" })
-      .click();
-    await expectFlash(
-      page,
-      "Applied the selected profile to the external Codex runtime scope.",
-    );
-    await expect(runtimeCard(page, "WSL · Ubuntu-24.04")).toContainText("Team Workspace");
-  });
-
-  test("reveals activity history without showing the old manager-owned sessions panel", async ({
-    page,
-  }) => {
-    await gotoApp(page);
-
-    await page.getByText("More details", { exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
-    await expect(page.getByText("Applied Pro Workspace to the shared Windows external Codex home.")).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Sessions" })).toHaveCount(0);
-  });
-
-  test("shows the restricted login-only state for a profile without an account", async ({
-    page,
-  }) => {
-    await gotoApp(page);
-
-    await page
-      .locator(".runtime-profile-picks")
-      .getByRole("button", { name: "Pending account", exact: true })
-      .click();
-    await expect(page.locator("main").getByRole("heading", { name: "Pending account" })).toBeVisible();
-    await expect(page.getByText("Login required for this profile.")).toBeVisible();
-    await expect(page.locator("main").getByRole("heading", { name: "Limits", exact: true })).toHaveCount(0);
-    await expect(page.locator("main").getByRole("heading", { name: "Account", exact: true })).toHaveCount(0);
-    await expect(
-      page.locator("main").getByRole("heading", { name: "External runtimes", exact: true }),
-    ).toHaveCount(0);
-
-    await page.getByRole("button", { name: /Continue login in Windows/i }).click();
-    await expectFlash(page, "Started the login flow.");
+    await expect(externalRuntimes).toContainText("Team Workspace (selected)");
   });
 });

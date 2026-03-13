@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { mockInvoke } from "./mock-api";
 import type {
   ActionResponse,
+  BeginChatgptLoginResult,
   BootstrapState,
   ExternalControlScope,
   ManagedSession,
@@ -45,7 +46,7 @@ export async function createProfile(
 export async function beginChatgptLogin(
   workspaceId: string | null,
   runtime: RuntimeKind,
-): Promise<ActionResponse<Profile>> {
+): Promise<ActionResponse<BeginChatgptLoginResult>> {
   return call("profiles_begin_chatgpt_login", { workspaceId, runtime });
 }
 
@@ -95,4 +96,10 @@ export async function syncProfileHomes(
   profileId: string,
 ): Promise<ActionResponse<Profile>> {
   return call("wsl_sync_profile_homes", { profileId });
+}
+
+export async function deleteProfile(
+  profileId: string,
+): Promise<ActionResponse<BootstrapState>> {
+  return call("profiles_delete", { profileId });
 }

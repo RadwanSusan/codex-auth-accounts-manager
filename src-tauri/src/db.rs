@@ -188,6 +188,16 @@ impl Database {
         Ok(())
     }
 
+    pub fn delete_profile(&self, profile_id: &str) -> Result<()> {
+        let connection = self.open()?;
+        connection.execute("DELETE FROM profiles WHERE id = ?1", params![profile_id])?;
+        connection.execute(
+            "DELETE FROM current_rate_limits WHERE profile_id = ?1",
+            params![profile_id],
+        )?;
+        Ok(())
+    }
+
     pub fn set_active_profile(&self, profile_id: &str) -> Result<()> {
         let connection = self.open()?;
         connection.execute("UPDATE profiles SET is_active = 0", [])?;
@@ -340,25 +350,6 @@ impl Database {
             ],
         )?;
         Ok(())
-    }
-
-    pub fn list_executables(&self) -> Result<Vec<DetectedExecutable>> {
-        let connection = self.open()?;
-        let mut statement = connection.prepare(
-            "SELECT kind, path, status, note, detected_at FROM detected_executables ORDER BY kind ASC",
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok(DetectedExecutable {
-                kind: row.get(0)?,
-                path: row.get(1)?,
-                status: row.get(2)?,
-                note: row.get(3)?,
-                detected_at: row.get(4)?,
-            })
-        })?;
-
-        rows.collect::<std::result::Result<Vec<_>, _>>()
-            .context("list executables")
     }
 }
 

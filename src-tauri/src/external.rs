@@ -163,7 +163,9 @@ pub fn collect_external_state(
             distro_name: None,
             installation_status: windows_executable.to_string(),
             processes: windows_cli_processes,
-            observed_home: windows_scope.as_ref().map(|scope| scope.home_path_display.clone()),
+            observed_home: windows_scope
+                .as_ref()
+                .map(|scope| scope.home_path_display.clone()),
             observed_account_id: windows_observation
                 .as_ref()
                 .and_then(|entry| entry.observed_account_id.clone()),
@@ -179,7 +181,9 @@ pub fn collect_external_state(
                 &windows_cli_runtime_warnings,
             ),
             last_seen_at: runtime_last_seen(
-                windows_observation.as_ref().and_then(|entry| entry.last_seen_at),
+                windows_observation
+                    .as_ref()
+                    .and_then(|entry| entry.last_seen_at),
                 now,
                 has_live_windows_cli,
             ),
@@ -195,7 +199,9 @@ pub fn collect_external_state(
             distro_name: None,
             installation_status: desktop_executable.to_string(),
             processes: desktop_processes,
-            observed_home: windows_scope.as_ref().map(|scope| scope.home_path_display.clone()),
+            observed_home: windows_scope
+                .as_ref()
+                .map(|scope| scope.home_path_display.clone()),
             observed_account_id: windows_observation
                 .as_ref()
                 .and_then(|entry| entry.observed_account_id.clone()),
@@ -211,7 +217,9 @@ pub fn collect_external_state(
                 &desktop_runtime_warnings,
             ),
             last_seen_at: runtime_last_seen(
-                windows_observation.as_ref().and_then(|entry| entry.last_seen_at),
+                windows_observation
+                    .as_ref()
+                    .and_then(|entry| entry.last_seen_at),
                 now,
                 has_live_desktop,
             ),
@@ -229,8 +237,7 @@ pub fn collect_external_state(
             warnings.push("No WSL distros were detected on this machine.".to_string());
         } else {
             warnings.push(
-                "No detected WSL distro currently exposes the Codex CLI on its PATH."
-                    .to_string(),
+                "No detected WSL distro currently exposes the Codex CLI on its PATH.".to_string(),
             );
         }
 
@@ -268,8 +275,9 @@ pub fn apply_profile_to_scope(
 ) -> Result<ExternalControlScope> {
     let target_profile = profiles::sync_profile_homes(state, &target_profile.id)?;
     let scope = resolve_control_scope(control_scope_id)?;
-    let payload = payload_for_scope(state, &target_profile, &scope)?
-        .ok_or_else(|| anyhow::anyhow!("Target profile does not have auth available for this external runtime"))?;
+    let payload = payload_for_scope(state, &target_profile, &scope)?.ok_or_else(|| {
+        anyhow::anyhow!("Target profile does not have auth available for this external runtime")
+    })?;
 
     write_payload_to_scope(&scope, &target_profile, &payload)?;
     state.db.record_activity(
@@ -288,7 +296,9 @@ pub fn apply_profile_to_scope(
         .control_scopes
         .into_iter()
         .find(|scope| scope.id == control_scope_id)
-        .with_context(|| format!("external control scope {control_scope_id} was not found after apply"))
+        .with_context(|| {
+            format!("external control scope {control_scope_id} was not found after apply")
+        })
 }
 
 pub fn external_home_paths_for_profile(
@@ -487,14 +497,19 @@ fn write_payload_to_scope(
     target_profile: &Profile,
     payload: &AuthPayload,
 ) -> Result<()> {
-    let config = fs::read_to_string(scope.home_path_windows.join("config.toml")).unwrap_or_default();
+    let config =
+        fs::read_to_string(scope.home_path_windows.join("config.toml")).unwrap_or_default();
     let previous_mode = auth::config_storage_mode(&config);
     let target_storage_mode = match scope.kind {
         ExternalControlScopeKind::WindowsHome => StorageMode::File,
         ExternalControlScopeKind::WslDistroHome => StorageMode::File,
     };
 
-    auth::write_auth(&scope.home_path_windows, target_storage_mode.clone(), payload)?;
+    auth::write_auth(
+        &scope.home_path_windows,
+        target_storage_mode.clone(),
+        payload,
+    )?;
     auth::write_external_config(
         &scope.home_path_windows,
         target_storage_mode,
@@ -633,7 +648,7 @@ fn parse_windows_process_snapshot(raw: &str) -> Result<Vec<WindowsProcessRecord>
             .collect::<std::result::Result<Vec<_>, _>>()
             .context("deserialize windows process array"),
         Value::Object(_) => Ok(vec![
-            serde_json::from_value(value).context("deserialize windows process record")?,
+            serde_json::from_value(value).context("deserialize windows process record")?
         ]),
         _ => Ok(Vec::new()),
     }
@@ -815,7 +830,8 @@ mod tests {
 
     impl TempDir {
         fn new(label: &str) -> Self {
-            let path = std::env::temp_dir().join(format!("cmam-external-{label}-{}", Uuid::new_v4()));
+            let path =
+                std::env::temp_dir().join(format!("cmam-external-{label}-{}", Uuid::new_v4()));
             fs::create_dir_all(&path).expect("create temp dir");
             Self { path }
         }

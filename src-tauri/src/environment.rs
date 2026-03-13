@@ -144,7 +144,14 @@ pub fn command_exists_in_wsl_distro(distro: Option<&str>, command: &str) -> Resu
 
 pub fn detect_wsl_codex_home_for_distro(distro: &str) -> Result<Option<String>> {
     let output = Command::new("wsl.exe")
-        .args(["-d", distro, "-e", "sh", "-lc", "printf %s \"$HOME/.codex\""])
+        .args([
+            "-d",
+            distro,
+            "-e",
+            "sh",
+            "-lc",
+            "printf %s \"$HOME/.codex\"",
+        ])
         .output()
         .context("detect WSL codex home for distro")?;
 

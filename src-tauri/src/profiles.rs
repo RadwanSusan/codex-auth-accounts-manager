@@ -462,6 +462,7 @@ mod tests {
             app_root: root.to_path_buf(),
             db: Database::new(root.join("manager.sqlite3")).expect("db"),
             sessions: Mutex::new(HashMap::new()),
+            login_processes: Mutex::new(HashMap::new()),
             allow_store_only_hot_swap: false,
         }
     }

@@ -6,6 +6,8 @@ use anyhow::anyhow;
 use anyhow::Context;
 use anyhow::Result;
 use chrono::Utc;
+use serde::Deserialize;
+use serde::Serialize;
 use uuid::Uuid;
 
 use crate::auth;
@@ -18,6 +20,14 @@ use crate::models::StorageMode;
 use crate::state::AppState;
 use crate::state::LaunchSpec;
 use crate::state::ManagedProcess;
+
+pub(crate) const SESSION_HOME_MANIFEST_FILENAME: &str = ".cmam-session.json";
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionHomeManifest {
+    profile_id: String,
+}
 
 pub fn start_windows_cli(
     state: &AppState,
@@ -159,6 +169,7 @@ fn spawn_managed_session(
     if let Some(payload) = auth::read_auth(&source_home, storage_mode.clone())? {
         auth::write_auth(&session_home, storage_mode.clone(), &payload)?;
     }
+    write_session_home_manifest(&session_home, &profile.id)?;
 
     let mut command = build_command(
         &runtime,
@@ -169,9 +180,16 @@ fn spawn_managed_session(
         working_dir.clone(),
         distro.clone(),
     )?;
-    let child = command
+    let child = match command
         .spawn()
-        .with_context(|| format!("launch {}", executable))?;
+        .with_context(|| format!("launch {}", executable))
+    {
+        Ok(child) => child,
+        Err(error) => {
+            let _ = remove_session_home(&session_home);
+            return Err(error);
+        }
+    };
     let session = ManagedSession {
         id: session_id.clone(),
         profile_id: profile.id.clone(),
@@ -192,7 +210,6 @@ fn spawn_managed_session(
         cwd: working_dir,
         distro,
         session_home_windows_path: session_home,
-        session_home_display: display_home,
         storage_mode,
     };
 
@@ -285,6 +302,92 @@ pub fn clone_codex_home(source: &Path, target: &Path) -> Result<()> {
                 )
             })?;
         }
+    }
+
+    Ok(())
+}
+
+pub(crate) fn remove_session_home(path: &Path) -> Result<()> {
+    if path.exists() {
+        fs::remove_dir_all(path).with_context(|| format!("remove {}", path.display()))?;
+    }
+
+    if let Some(parent) = path.parent() {
+        remove_empty_dir(parent)?;
+    }
+
+    Ok(())
+}
+
+pub(crate) fn remove_stale_session_homes_for_profile(
+    app_root: &Path,
+    profile_id: &str,
+) -> Result<()> {
+    for root in [
+        app_root.join("sessions").join("windows"),
+        app_root.join("sessions").join("wsl"),
+    ] {
+        remove_stale_session_homes_in_root(&root, profile_id)?;
+    }
+
+    Ok(())
+}
+
+fn write_session_home_manifest(session_home: &Path, profile_id: &str) -> Result<()> {
+    let manifest = SessionHomeManifest {
+        profile_id: profile_id.to_string(),
+    };
+    let raw = serde_json::to_vec_pretty(&manifest).context("serialize session home manifest")?;
+    fs::write(session_home_manifest_path(session_home), raw)
+        .with_context(|| format!("write session home manifest for {}", session_home.display()))
+}
+
+fn read_session_home_manifest(session_home: &Path) -> Result<Option<SessionHomeManifest>> {
+    let path = session_home_manifest_path(session_home);
+    if !path.exists() {
+        return Ok(None);
+    }
+
+    let raw = fs::read_to_string(&path)
+        .with_context(|| format!("read session home manifest {}", path.display()))?;
+    let manifest = serde_json::from_str(&raw)
+        .with_context(|| format!("parse session home manifest {}", path.display()))?;
+    Ok(Some(manifest))
+}
+
+fn session_home_manifest_path(session_home: &Path) -> std::path::PathBuf {
+    session_home.join(SESSION_HOME_MANIFEST_FILENAME)
+}
+
+fn remove_stale_session_homes_in_root(root: &Path, profile_id: &str) -> Result<()> {
+    if !root.exists() {
+        return Ok(());
+    }
+
+    for entry in fs::read_dir(root).with_context(|| format!("read {}", root.display()))? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+
+        let session_root = entry.path();
+        let session_home = session_root.join("codex-home");
+        let Some(manifest) = read_session_home_manifest(&session_home)? else {
+            continue;
+        };
+
+        if manifest.profile_id == profile_id {
+            remove_session_home(&session_home)?;
+            remove_empty_dir(&session_root)?;
+        }
+    }
+
+    Ok(())
+}
+
+fn remove_empty_dir(path: &Path) -> Result<()> {
+    if path.exists() && fs::read_dir(path)?.next().is_none() {
+        fs::remove_dir(path).with_context(|| format!("remove {}", path.display()))?;
     }
 
     Ok(())

@@ -150,6 +150,7 @@ mod tests {
             app_root: root.to_path_buf(),
             db: Database::new(root.join("manager.sqlite3")).expect("db"),
             sessions: Mutex::new(HashMap::new()),
+            login_processes: Mutex::new(HashMap::new()),
             allow_store_only_hot_swap,
         }
     }
@@ -235,7 +236,6 @@ mod tests {
                     cwd: None,
                     distro: None,
                     session_home_windows_path: session_home.clone(),
-                    session_home_display: session_home.to_string_lossy().to_string(),
                     storage_mode: StorageMode::File,
                 },
             },
@@ -303,7 +303,6 @@ mod tests {
                     cwd: None,
                     distro: None,
                     session_home_windows_path: session_home.clone(),
-                    session_home_display: session_home.to_string_lossy().to_string(),
                     storage_mode: StorageMode::File,
                 },
             },

@@ -1,6 +1,7 @@
 import type {
   ActionResponse,
   ActivityEntry,
+  BeginChatgptLoginResult,
   BootstrapState,
   DetectedExecutable,
   EnvironmentSnapshot,
@@ -18,6 +19,7 @@ type CommandMap = {
   profiles_import_existing: undefined;
   profiles_create: { displayName: string; workspaceId: string | null };
   profiles_begin_chatgpt_login: { workspaceId: string | null; runtime: RuntimeKind };
+  profiles_delete: { profileId: string };
   profiles_switch_active: { profileId: string };
   auth_refresh_status: { profileId: string };
   auth_login_chatgpt: { profileId: string; runtime: RuntimeKind };
@@ -286,6 +288,7 @@ let state: BootstrapState = {
   externalRuntimeDetections: [...mockDetections],
   sessions: [],
 };
+const pendingLoginPolls = new Map<string, number>();
 
 function cloneState(): BootstrapState {
   return JSON.parse(JSON.stringify(state)) as BootstrapState;
@@ -302,6 +305,38 @@ function replaceProfile(profileId: string, updater: (profile: Profile) => Profil
       profile.id === profileId ? updater(profile) : profile,
     ),
   };
+}
+
+function resolvePendingLogin(profileId: string) {
+  replaceProfile(profileId, (entry) => ({
+    ...entry,
+    displayName: entry.workspaceId || "Account acct-new-03",
+    chatgptAccountId: "acct-new-03",
+    planType: "pro",
+  }));
+  pendingLoginPolls.delete(profileId);
+}
+
+function schedulePendingLogin(profileId: string) {
+  pendingLoginPolls.set(profileId, 0);
+}
+
+function advancePendingLogins() {
+  for (const [profileId, pollCount] of pendingLoginPolls.entries()) {
+    const profile = state.profiles.find((entry) => entry.id === profileId) ?? null;
+    if (!profile || profile.chatgptAccountId) {
+      pendingLoginPolls.delete(profileId);
+      continue;
+    }
+
+    const nextPollCount = pollCount + 1;
+    if (nextPollCount >= 2) {
+      resolvePendingLogin(profileId);
+      continue;
+    }
+
+    pendingLoginPolls.set(profileId, nextPollCount);
+  }
 }
 
 function updateScope(scopeId: string, updater: (scope: ExternalControlScope) => ExternalControlScope) {
@@ -335,6 +370,7 @@ export async function mockInvoke<TCommand extends CommandName>(
 ): Promise<unknown> {
   switch (command) {
     case "bootstrap_state":
+      advancePendingLogins();
       return cloneState();
     case "profiles_import_existing":
       return ok("Imported existing homes.", cloneState());
@@ -386,7 +422,30 @@ export async function mockInvoke<TCommand extends CommandName>(
           ...state.activities,
         ],
       };
-      return ok("Created a pending profile and started ChatGPT login.", profile);
+      schedulePendingLogin(profile.id);
+      return ok("Created a pending profile and started ChatGPT login.", {
+        profile,
+        loginStarted: true,
+      } satisfies BeginChatgptLoginResult);
+    }
+    case "profiles_delete": {
+      const args = payload as CommandMap["profiles_delete"];
+      pendingLoginPolls.delete(args.profileId);
+      state = {
+        ...state,
+        profiles: state.profiles.filter((p) => p.id !== args.profileId),
+        latestSnapshots: state.latestSnapshots.filter((s) => s.profileId !== args.profileId),
+        activities: [
+          {
+            id: `activity-delete-${state.activities.length + 1}`,
+            kind: "import",
+            message: `Deleted profile ${args.profileId}.`,
+            createdAt: Math.floor(Date.now() / 1000),
+          },
+          ...state.activities,
+        ],
+      };
+      return ok("Profile deleted.", cloneState());
     }
     case "profiles_switch_active": {
       const args = payload as CommandMap["profiles_switch_active"];
@@ -403,18 +462,16 @@ export async function mockInvoke<TCommand extends CommandName>(
       const args = payload as CommandMap["auth_refresh_status"];
       let profile = state.profiles.find((entry) => entry.id === args.profileId)!;
       if (!profile.chatgptAccountId && profile.id.startsWith("profile-login-")) {
-        replaceProfile(args.profileId, (entry) => ({
-          ...entry,
-          displayName: entry.workspaceId || "Account acct-new-03",
-          chatgptAccountId: "acct-new-03",
-          planType: "pro",
-        }));
+        resolvePendingLogin(args.profileId);
         profile = state.profiles.find((entry) => entry.id === args.profileId)!;
       }
       return ok("Refreshed auth status.", profile);
     }
-    case "auth_login_chatgpt":
+    case "auth_login_chatgpt": {
+      const args = payload as CommandMap["auth_login_chatgpt"];
+      schedulePendingLogin(args.profileId);
       return ok("Started the login flow.", null);
+    }
     case "limits_refresh":
     case "limits_subscribe":
       return ok("Loaded rate limits.", [...state.latestSnapshots]);

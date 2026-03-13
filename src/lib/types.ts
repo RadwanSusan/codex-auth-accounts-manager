@@ -119,3 +119,8 @@ export interface ActionResponse<T> {
   message: string;
   data: T;
 }
+
+export interface BeginChatgptLoginResult {
+  profile: Profile;
+  loginStarted: boolean;
+}

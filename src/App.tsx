@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   applyProfileToExternalScope,
   beginChatgptLogin,
   bootstrapState,
+  deleteProfile,
   detectWslDistros,
   importExistingProfiles,
   loginChatgpt,
@@ -11,56 +12,15 @@ import {
   switchActiveProfile,
   syncProfileHomes,
 } from "./lib/api";
-import { EnvironmentPanel } from "./components/EnvironmentPanel";
-import { ExternalRuntimeList } from "./components/ExternalRuntimeList";
-import { LimitBars } from "./components/LimitBars";
-import { ProfileCard } from "./components/ProfileCard";
-import { formatTimestamp } from "./lib/format";
+import { RUNTIMES } from "./lib/constants";
 import type {
-  ActivityEntry,
   BootstrapState,
-  Profile,
   RateLimitSnapshotRecord,
   RuntimeKind,
 } from "./lib/types";
-
-const RUNTIMES: Array<{ id: RuntimeKind; short: string; label: string }> = [
-  { id: "windowsCli", short: "W", label: "Windows" },
-  { id: "wslCli", short: "L", label: "WSL" },
-  { id: "desktopApp", short: "D", label: "Desktop" },
-];
-
-function detail(value: string | null | undefined, fallback: string) {
-  return value && value.trim() ? value : fallback;
-}
-
-function statusTone(entry: ActivityEntry["kind"]) {
-  if (entry === "warning") {
-    return "warn";
-  }
-
-  if (entry === "auth" || entry === "import" || entry === "sync" || entry === "external") {
-    return "ok";
-  }
-
-  return "neutral";
-}
-
-function runtimeHome(profile: Profile, runtime: RuntimeKind) {
-  if (runtime === "wslCli") {
-    return profile.wslCodexHome;
-  }
-
-  return profile.windowsCodexHome;
-}
-
-function runtimeStore(profile: Profile, runtime: RuntimeKind) {
-  if (runtime === "wslCli") {
-    return profile.wslStorageMode;
-  }
-
-  return profile.windowsStorageMode;
-}
+import { AppHeader } from "./components/AppHeader";
+import { Sidebar } from "./components/Sidebar";
+import { DetailPanel } from "./components/DetailPanel";
 
 function App() {
   const [state, setState] = useState<BootstrapState | null>(null);
@@ -68,7 +28,6 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [lastLoadedAt, setLastLoadedAt] = useState<number | null>(null);
-  const [workspaceId, setWorkspaceId] = useState("");
   const [selectedRuntime, setSelectedRuntime] = useState<RuntimeKind>("windowsCli");
   const [selectedProfileByRuntime, setSelectedProfileByRuntime] = useState<
     Record<RuntimeKind, string | null>
@@ -77,12 +36,23 @@ function App() {
     wslCli: null,
     desktopApp: null,
   });
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [pendingLoginProfileIds, setPendingLoginProfileIds] = useState<string[]>([]);
+  const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const pendingLoginSeenRef = useRef<Set<string>>(new Set());
+
+  const dismissFlash = useCallback(() => {
+    clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => setFlash(null), 3000);
+  }, []);
+
+  useEffect(() => {
+    if (flash) dismissFlash();
+    return () => clearTimeout(flashTimer.current);
+  }, [flash, dismissFlash]);
 
   async function load() {
     setBusy(true);
     setError(null);
-
     try {
       const payload = await bootstrapState();
       setState(payload);
@@ -112,15 +82,12 @@ function App() {
   const runtimeProfiles = useMemo(() => state?.profiles ?? [], [state]);
 
   useEffect(() => {
-    if (!runtimeProfiles.length) {
-      return;
-    }
-
+    if (!runtimeProfiles.length) return;
     setSelectedProfileByRuntime((current) => {
       const next = { ...current };
       for (const runtime of RUNTIMES) {
         const candidate = next[runtime.id];
-        if (!candidate || !runtimeProfiles.some((profile) => profile.id === candidate)) {
+        if (!candidate || !runtimeProfiles.some((p) => p.id === candidate)) {
           next[runtime.id] = runtimeProfiles[0]?.id ?? null;
         }
       }
@@ -131,13 +98,12 @@ function App() {
   const selectedProfileId = selectedProfileByRuntime[selectedRuntime];
 
   const selectedProfile = useMemo(
-    () => runtimeProfiles.find((profile) => profile.id === selectedProfileId) ?? null,
+    () => runtimeProfiles.find((p) => p.id === selectedProfileId) ?? null,
     [runtimeProfiles, selectedProfileId],
   );
 
   const selectedSnapshot = useMemo(
-    () =>
-      selectedProfile ? (snapshotMap.get(selectedProfile.id) ?? undefined) : undefined,
+    () => (selectedProfile ? snapshotMap.get(selectedProfile.id) ?? undefined : undefined),
     [selectedProfile, snapshotMap],
   );
 
@@ -151,525 +117,270 @@ function App() {
   );
 
   const runtimeDetections = useMemo(
-    () =>
-      externalRuntimeDetections.filter(
-        (detection) => detection.runtimeKind === selectedRuntime,
-      ),
+    () => externalRuntimeDetections.filter((d) => d.runtimeKind === selectedRuntime),
     [externalRuntimeDetections, selectedRuntime],
   );
 
   const liveProcessCountByProfile = useMemo(() => {
     const map = new Map<string, number>();
-    for (const detection of externalRuntimeDetections) {
-      if (!detection.matchedProfileId) {
-        continue;
-      }
+    for (const det of externalRuntimeDetections) {
+      if (!det.matchedProfileId) continue;
       map.set(
-        detection.matchedProfileId,
-        (map.get(detection.matchedProfileId) ?? 0) + detection.processes.length,
+        det.matchedProfileId,
+        (map.get(det.matchedProfileId) ?? 0) + det.processes.length,
       );
     }
     return map;
   }, [externalRuntimeDetections]);
 
   const totalLiveProcessCount = useMemo(
-    () =>
-      externalRuntimeDetections.reduce(
-        (total, detection) => total + detection.processes.length,
-        0,
-      ),
+    () => externalRuntimeDetections.reduce((t, d) => t + d.processes.length, 0),
     [externalRuntimeDetections],
-  );
-
-  const selectedRuntimeLiveProcessCount = useMemo(
-    () => runtimeDetections.reduce((total, detection) => total + detection.processes.length, 0),
-    [runtimeDetections],
   );
 
   const selectedProfileLiveProcessCount =
     selectedProfile !== null ? (liveProcessCountByProfile.get(selectedProfile.id) ?? 0) : 0;
+
   const selectedProfileMatchedSurfaceCount =
     selectedProfile !== null
-      ? externalRuntimeDetections.filter(
-          (detection) => detection.matchedProfileId === selectedProfile.id,
-        ).length
+      ? externalRuntimeDetections.filter((d) => d.matchedProfileId === selectedProfile.id).length
       : 0;
+
+  const selectedProfileNeedsLogin =
+    selectedProfile !== null && !selectedProfile.chatgptAccountId;
 
   async function mutate<T>(work: () => Promise<T>, successMessage?: string) {
     setBusy(true);
     setError(null);
     setFlash(null);
-
     try {
       await work();
-      if (successMessage) {
-        setFlash(successMessage);
-      }
+      if (successMessage) setFlash(successMessage);
       await load();
+      return true;
     } catch (mutationError) {
       setError(mutationError instanceof Error ? mutationError.message : String(mutationError));
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleCreateProfile() {
-    await mutate(async () => {
-      const response = await beginChatgptLogin(workspaceId || null, selectedRuntime);
+  async function handleCreateProfile(workspaceId: string | null) {
+    return mutate(async () => {
+      const response = await beginChatgptLogin(workspaceId, selectedRuntime);
       setFlash(response.message);
       setSelectedProfileByRuntime((current) => ({
         ...current,
-        [selectedRuntime]: response.data.id,
+        [selectedRuntime]: response.data.profile.id,
       }));
-      setWorkspaceId("");
+      if (response.data.loginStarted) {
+        trackPendingLogin(response.data.profile.id);
+      }
     });
   }
 
-  async function handleLogin(runtime: RuntimeKind) {
-    if (!selectedProfile) {
+  const loginPollRef = useRef<ReturnType<typeof setInterval>>(undefined);
+
+  function stopLoginPolling() {
+    clearInterval(loginPollRef.current);
+    loginPollRef.current = undefined;
+  }
+
+  function trackPendingLogin(profileId: string) {
+    pendingLoginSeenRef.current.delete(profileId);
+    setPendingLoginProfileIds((current) =>
+      current.includes(profileId) ? current : [...current, profileId],
+    );
+  }
+
+  function untrackPendingLogin(profileId: string) {
+    pendingLoginSeenRef.current.delete(profileId);
+    setPendingLoginProfileIds((current) => current.filter((id) => id !== profileId));
+  }
+
+  useEffect(() => {
+    if (pendingLoginProfileIds.length === 0) {
+      stopLoginPolling();
       return;
     }
 
+    if (!loginPollRef.current) {
+      loginPollRef.current = setInterval(() => {
+        void load();
+      }, 5000);
+    }
+  }, [pendingLoginProfileIds.length]);
+
+  useEffect(() => {
+    return () => {
+      stopLoginPolling();
+      pendingLoginSeenRef.current.clear();
+    };
+  }, []);
+
+  // Keep polling until every tracked login either gains auth or disappears.
+  useEffect(() => {
+    if (!pendingLoginProfileIds.length) return;
+
+    const profilesById = new Map(runtimeProfiles.map((profile) => [profile.id, profile] as const));
+    const resolvedProfileIds: string[] = [];
+
+    const nextPendingProfileIds = pendingLoginProfileIds.filter((profileId) => {
+      const profile = profilesById.get(profileId) ?? null;
+      if (profile) {
+        pendingLoginSeenRef.current.add(profileId);
+      }
+
+      if (profile?.chatgptAccountId) {
+        pendingLoginSeenRef.current.delete(profileId);
+        resolvedProfileIds.push(profileId);
+        return false;
+      }
+
+      if (!profile && pendingLoginSeenRef.current.has(profileId)) {
+        pendingLoginSeenRef.current.delete(profileId);
+        return false;
+      }
+
+      return true;
+    });
+
+    if (nextPendingProfileIds.length !== pendingLoginProfileIds.length) {
+      setPendingLoginProfileIds(nextPendingProfileIds);
+    }
+
+    if (resolvedProfileIds.length > 0) {
+      setFlash(
+        resolvedProfileIds.length === 1 ? "Login detected." : "Logins detected.",
+      );
+    }
+  }, [pendingLoginProfileIds, runtimeProfiles]);
+
+  async function handleLogin() {
+    if (!selectedProfile) return;
     await mutate(async () => {
-      const response = await loginChatgpt(selectedProfile.id, runtime);
+      const response = await loginChatgpt(selectedProfile.id, selectedRuntime);
       setFlash(response.message);
+      trackPendingLogin(selectedProfile.id);
     });
   }
 
   async function handleApplyExternalScope(controlScopeId: string) {
-    if (!selectedProfile) {
-      return;
-    }
-
+    if (!selectedProfile) return;
     await mutate(async () => {
       const response = await applyProfileToExternalScope(controlScopeId, selectedProfile.id);
       setFlash(response.message);
     });
   }
 
-  const selectedProfileNeedsLogin =
-    selectedProfile !== null && !selectedProfile.chatgptAccountId;
-
   return (
-    <div className="desktop-shell">
-      <aside className="shell-rail" aria-label="Runtime rail">
-        <button
-          type="button"
-          className="rail-logo"
-          onClick={() => setSidebarOpen((current) => !current)}
-          aria-label="Toggle runtime panel"
-          aria-expanded={sidebarOpen}
-        >
-          CM
-        </button>
+    <div className="app-shell">
+      <AppHeader
+        selectedRuntime={selectedRuntime}
+        onRuntimeChange={setSelectedRuntime}
+        totalLiveProcessCount={totalLiveProcessCount}
+        lastLoadedAt={lastLoadedAt}
+        busy={busy}
+        onRefresh={() => void load()}
+      />
 
-        <nav className="rail-items">
-          {RUNTIMES.map((runtime) => (
-            <button
-              type="button"
-              key={runtime.id}
-              className={`rail-item ${runtime.id === selectedRuntime ? "selected" : ""}`}
-              onClick={() => setSelectedRuntime(runtime.id)}
-              aria-pressed={runtime.id === selectedRuntime}
-              aria-label={runtime.label}
-              title={runtime.label}
-            >
-              {runtime.short}
-            </button>
-          ))}
-        </nav>
+      {state ? (
+        <div className="app-body">
+          <Sidebar
+            profiles={runtimeProfiles}
+            selectedProfileId={selectedProfileId}
+            selectedRuntime={selectedRuntime}
+            snapshotMap={snapshotMap}
+            liveProcessCountByProfile={liveProcessCountByProfile}
+            onSelectProfile={(id) =>
+              setSelectedProfileByRuntime((current) => ({
+                ...current,
+                [selectedRuntime]: id,
+              }))
+            }
+            onAddAccount={handleCreateProfile}
+          />
 
-        <button
-          type="button"
-          className="rail-item utility"
-          onClick={() => setSidebarOpen(true)}
-          aria-label="Open runtime panel"
-        >
-          →
-        </button>
-      </aside>
-
-      <aside className={`shell-panel ${sidebarOpen ? "open" : "closed"}`}>
-        <div className="panel-topbar">
-          <div>
-            <h1>{RUNTIMES.find((runtime) => runtime.id === selectedRuntime)?.label}</h1>
-            <p>{runtimeProfiles.length} profiles available</p>
-          </div>
-          <button
-            type="button"
-            className="panel-toggle"
-            onClick={() => setSidebarOpen(false)}
-            aria-label="Collapse runtime panel"
-          >
-            ←
-          </button>
+          <DetailPanel
+            profile={selectedProfile}
+            snapshot={selectedSnapshot}
+            runtime={selectedRuntime}
+            state={state}
+            runtimeDetections={runtimeDetections}
+            externalControlScopes={externalControlScopes}
+            profiles={runtimeProfiles}
+            matchedSurfaceCount={selectedProfileMatchedSurfaceCount}
+            liveProcessCount={selectedProfileLiveProcessCount}
+            needsLogin={selectedProfileNeedsLogin}
+            onRefreshAuth={() =>
+              selectedProfile &&
+              mutate(async () => {
+                const r = await refreshAuthStatus(selectedProfile.id);
+                setFlash(r.message);
+              })
+            }
+            onRefreshLimits={() =>
+              selectedProfile &&
+              mutate(async () => {
+                const r = await refreshLimits(selectedProfile.id);
+                setFlash(r.message);
+              })
+            }
+            onSetDefault={() =>
+              selectedProfile &&
+              mutate(async () => {
+                const r = await switchActiveProfile(selectedProfile.id);
+                setFlash(r.message);
+              })
+            }
+            onSyncHomes={() =>
+              selectedProfile &&
+              mutate(async () => {
+                const r = await syncProfileHomes(selectedProfile.id);
+                setFlash(r.message);
+              })
+            }
+            onDelete={() =>
+              selectedProfile &&
+              mutate(async () => {
+                const deletedProfileId = selectedProfile.id;
+                const r = await deleteProfile(selectedProfile.id);
+                setFlash(r.message);
+                untrackPendingLogin(deletedProfileId);
+                setSelectedProfileByRuntime((current) => ({
+                  ...current,
+                  [selectedRuntime]: null,
+                }));
+              })
+            }
+            onLogin={handleLogin}
+            onApplyProfile={handleApplyExternalScope}
+            onImportExisting={() =>
+              mutate(async () => {
+                const r = await importExistingProfiles();
+                setFlash(r.message);
+              })
+            }
+            onDetectWsl={() =>
+              mutate(async () => {
+                const r = await detectWslDistros();
+                setFlash(r.message);
+              })
+            }
+          />
         </div>
+      ) : (
+        <div className="loading-state">Loading...</div>
+      )}
 
-        <div className="panel-group">
-          <div className="panel-group-title">Profiles in this runtime</div>
-          <nav className="profile-panel-list" aria-label="Runtime profiles">
-            {runtimeProfiles.map((profile) => (
-              <ProfileCard
-                key={profile.id}
-                profile={profile}
-                snapshot={snapshotMap.get(profile.id)}
-                liveProcessCount={liveProcessCountByProfile.get(profile.id) ?? 0}
-                runtime={selectedRuntime}
-                isSelected={profile.id === selectedProfileId}
-                onSelect={(profileId) =>
-                  setSelectedProfileByRuntime((current) => ({
-                    ...current,
-                    [selectedRuntime]: profileId,
-                  }))
-                }
-              />
-            ))}
-          </nav>
+      {(busy || error || flash) && (
+        <div className="status-toast" aria-live="polite">
+          {busy && <div className="status-toast-item status-toast-busy">Refreshing...</div>}
+          {flash && <div className="status-toast-item status-toast-ok">{flash}</div>}
+          {error && <div className="status-toast-item status-toast-error">{error}</div>}
         </div>
-
-        <div className="panel-group">
-          <div className="panel-group-title">Add account</div>
-          <label className="field">
-            <span>Workspace ID (optional)</span>
-            <input
-              value={workspaceId}
-              onChange={(event) => setWorkspaceId(event.target.value)}
-              placeholder="Optional"
-            />
-          </label>
-
-          <button onClick={handleCreateProfile}>
-            Add account in{" "}
-            {RUNTIMES.find((runtime) => runtime.id === selectedRuntime)?.label}
-          </button>
-        </div>
-      </aside>
-
-      <div className="shell-main">
-        <header className="titlebar">
-          <div className="titlebar-group">
-            <button
-              type="button"
-              className="titlebar-icon"
-              onClick={() => setSidebarOpen((current) => !current)}
-              aria-label="Toggle runtime panel"
-            >
-              ☰
-            </button>
-            <span className="titlebar-label">
-              {RUNTIMES.find((runtime) => runtime.id === selectedRuntime)?.label} ·{" "}
-              {selectedProfile?.displayName ?? "No profile selected"}
-            </span>
-          </div>
-
-          <div className="titlebar-group titlebar-meta">
-            <span>{totalLiveProcessCount} live processes</span>
-            <span>{formatTimestamp(lastLoadedAt)}</span>
-          </div>
-        </header>
-
-        {(busy || error || flash) && (
-          <section className="status-strip" aria-live="polite" aria-atomic="true">
-            {busy ? <div className="status-line">Refreshing current state.</div> : null}
-            {flash ? <div className="status-line status-line-ok">{flash}</div> : null}
-            {error ? <div className="status-line status-line-error">{error}</div> : null}
-          </section>
-        )}
-
-        {state ? (
-          <main className="workspace">
-            {selectedProfile ? (
-              <>
-                <section className="workspace-block">
-                  <div className="workspace-head">
-                    <div>
-                      <h2>{RUNTIMES.find((runtime) => runtime.id === selectedRuntime)?.label}</h2>
-                      <p className="workspace-meta">
-                        External runtime detection first, then selected profile controls.
-                      </p>
-                    </div>
-                  </div>
-
-                  <EnvironmentPanel
-                    environment={state.environment}
-                    runtime={selectedRuntime}
-                    profileCount={runtimeProfiles.length}
-                    detectionCount={runtimeDetections.length}
-                    liveProcessCount={selectedRuntimeLiveProcessCount}
-                    onImportExisting={() =>
-                      mutate(async () => {
-                        const response = await importExistingProfiles();
-                        setFlash(response.message);
-                      })
-                    }
-                    onDetectWsl={() =>
-                      mutate(async () => {
-                        const response = await detectWslDistros();
-                        setFlash(response.message);
-                      })
-                    }
-                  />
-
-                  <div className="runtime-profile-picks">
-                    {runtimeProfiles.map((profile) => (
-                      <button
-                        type="button"
-                        key={profile.id}
-                        className={`runtime-profile-pick ${
-                          profile.id === selectedProfileId ? "selected" : ""
-                        }`}
-                        onClick={() =>
-                          setSelectedProfileByRuntime((current) => ({
-                            ...current,
-                            [selectedRuntime]: profile.id,
-                          }))
-                        }
-                      >
-                        {profile.displayName}
-                      </button>
-                    ))}
-                  </div>
-                </section>
-
-                <section className="workspace-block">
-                  <div className="workspace-head">
-                    <div>
-                      <h2>{selectedProfile.displayName}</h2>
-                      <p className="workspace-meta">
-                        {selectedProfileNeedsLogin
-                          ? "Login required for this profile."
-                          : `${detail(selectedProfile.planType, "Unknown plan")} · ${detail(
-                              selectedProfile.chatgptAccountId,
-                              "Unknown account",
-                            )} · ${detail(selectedProfile.workspaceId, "Any workspace")}`}
-                      </p>
-                    </div>
-                    <div className="workspace-status">
-                      <span
-                        className={`status-tag ${
-                          selectedProfileNeedsLogin
-                            ? "warn"
-                            : selectedProfile.isLimited
-                              ? "danger"
-                              : "ok"
-                        }`}
-                      >
-                        {selectedProfileNeedsLogin
-                          ? "Login required"
-                          : selectedProfile.isLimited
-                            ? "Limited"
-                            : "Available"}
-                      </span>
-                    </div>
-                  </div>
-                </section>
-
-                {selectedProfileNeedsLogin ? (
-                  <section className="workspace-block">
-                    <div className="workspace-section-head">
-                      <h3>Login required</h3>
-                      <button
-                        className="secondary"
-                        onClick={() =>
-                          mutate(async () => {
-                            const response = await refreshAuthStatus(selectedProfile.id);
-                            setFlash(response.message);
-                          })
-                        }
-                      >
-                        Refresh auth
-                      </button>
-                    </div>
-
-                    <p className="workspace-meta">
-                      Finish the ChatGPT login flow for this runtime to save the account and enable
-                      external runtime control.
-                    </p>
-
-                    <div className="button-row">
-                      <button onClick={() => handleLogin(selectedRuntime)}>
-                        Continue login in{" "}
-                        {RUNTIMES.find((runtime) => runtime.id === selectedRuntime)?.label}
-                      </button>
-                      <button
-                        className="secondary"
-                        onClick={() =>
-                          mutate(async () => {
-                            const response = await syncProfileHomes(selectedProfile.id);
-                            setFlash(response.message);
-                          })
-                        }
-                      >
-                        Sync homes
-                      </button>
-                    </div>
-
-                    <details className="details-block">
-                      <summary>Details</summary>
-                      <div className="details-content">
-                        <dl className="detail-grid">
-                          <div>
-                            <dt>Store</dt>
-                            <dd>{runtimeStore(selectedProfile, selectedRuntime)}</dd>
-                          </div>
-                          <div>
-                            <dt>Home</dt>
-                            <dd>
-                              <code>{runtimeHome(selectedProfile, selectedRuntime)}</code>
-                            </dd>
-                          </div>
-                        </dl>
-                      </div>
-                    </details>
-                  </section>
-                ) : (
-                  <>
-                    <section className="workspace-block">
-                      <div className="workspace-section-head">
-                        <h3>Limits</h3>
-                        <button
-                          className="secondary"
-                          onClick={() =>
-                            mutate(async () => {
-                              const response = await refreshLimits(selectedProfile.id);
-                              setFlash(response.message);
-                            })
-                          }
-                        >
-                          Refresh
-                        </button>
-                      </div>
-                      <LimitBars snapshot={selectedSnapshot} />
-                    </section>
-
-                    <section className="workspace-block">
-                      <div className="workspace-section-head">
-                        <h3>Account</h3>
-                        <div className="workspace-actions">
-                          <button
-                            className="secondary"
-                            onClick={() =>
-                              mutate(async () => {
-                                const response = await refreshAuthStatus(selectedProfile.id);
-                                setFlash(response.message);
-                              })
-                            }
-                          >
-                            Refresh auth
-                          </button>
-                          <button
-                            className="secondary"
-                            onClick={() =>
-                              mutate(async () => {
-                                const response = await switchActiveProfile(selectedProfile.id);
-                                setFlash(response.message);
-                              })
-                            }
-                          >
-                            {selectedProfile.isActive ? "Already default" : "Set default"}
-                          </button>
-                        </div>
-                      </div>
-
-                      <dl className="detail-grid">
-                        <div>
-                          <dt>Store</dt>
-                          <dd>{runtimeStore(selectedProfile, selectedRuntime)}</dd>
-                        </div>
-                        <div>
-                          <dt>Home</dt>
-                          <dd>
-                            <code>{runtimeHome(selectedProfile, selectedRuntime)}</code>
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>Last snapshot</dt>
-                          <dd>{formatTimestamp(selectedProfile.lastSnapshotAt)}</dd>
-                        </div>
-                        <div>
-                          <dt>External matches</dt>
-                          <dd>
-                            {selectedProfileMatchedSurfaceCount} surfaces ·{" "}
-                            {selectedProfileLiveProcessCount} live processes
-                          </dd>
-                        </div>
-                      </dl>
-
-                      <div className="button-row secondary-row">
-                        <button
-                          className="secondary"
-                          onClick={() =>
-                            mutate(async () => {
-                              const response = await syncProfileHomes(selectedProfile.id);
-                              setFlash(response.message);
-                            })
-                          }
-                        >
-                          Sync homes
-                        </button>
-                      </div>
-                    </section>
-
-                    <section className="workspace-block">
-                      <div className="workspace-section-head">
-                        <h3>External runtimes</h3>
-                      </div>
-
-                      <p className="workspace-meta">
-                        Detected Codex surfaces outside the manager. Applying a profile here
-                        rewrites the real external runtime home for this scope.
-                      </p>
-
-                      <ExternalRuntimeList
-                        runtime={selectedRuntime}
-                        detections={runtimeDetections}
-                        controlScopes={externalControlScopes}
-                        profiles={runtimeProfiles}
-                        selectedProfile={selectedProfile}
-                        onApplyProfile={handleApplyExternalScope}
-                      />
-                    </section>
-                  </>
-                )}
-
-                <details className="workspace-block secondary-block">
-                  <summary>More details</summary>
-                  <div className="advanced-content">
-                    <section className="subsection">
-                      <div className="workspace-section-head">
-                        <h3>Activity</h3>
-                      </div>
-
-                      <div className="flat-list">
-                        {state.activities.map((entry) => (
-                          <div className="flat-list-row" key={entry.id}>
-                            <div>
-                              <strong>{entry.kind}</strong>
-                              <p>{entry.message}</p>
-                            </div>
-                            <div className="row-main">
-                              <span className={`status-tag ${statusTone(entry.kind)}`}>
-                                {entry.kind}
-                              </span>
-                              <span>{formatTimestamp(entry.createdAt)}</span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                  </div>
-                </details>
-              </>
-            ) : (
-              <div className="empty-state large">
-                Select a profile from the panel to open its workspace.
-              </div>
-            )}
-          </main>
-        ) : (
-          <div className="empty-state large">Loading manager state…</div>
-        )}
-      </div>
+      )}
     </div>
   );
 }
