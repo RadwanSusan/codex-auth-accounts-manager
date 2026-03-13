@@ -4,6 +4,8 @@ interface EnvironmentPanelProps {
   environment: EnvironmentSnapshot;
   runtime: RuntimeKind;
   profileCount: number;
+  detectionCount: number;
+  liveProcessCount: number;
   onImportExisting: () => Promise<void>;
   onDetectWsl: () => Promise<void>;
 }
@@ -24,6 +26,8 @@ export function EnvironmentPanel({
   environment,
   runtime,
   profileCount,
+  detectionCount,
+  liveProcessCount,
   onImportExisting,
   onDetectWsl,
 }: EnvironmentPanelProps) {
@@ -35,7 +39,10 @@ export function EnvironmentPanel({
       <div className="runtime-summary">
         <div>
           <strong>{runtimeLabel(runtime)}</strong>
-          <p>{profileCount} profiles available in this runtime.</p>
+          <p>
+            {profileCount} profiles available. {detectionCount} external surfaces tracked.{" "}
+            {liveProcessCount} live processes observed.
+          </p>
         </div>
         <span className={`status-tag ${executable?.status === "detected" ? "ok" : "neutral"}`}>
           {executable?.status ?? "unknown"}

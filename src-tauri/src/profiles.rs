@@ -12,6 +12,9 @@ use crate::models::Profile;
 use crate::models::StorageMode;
 use crate::state::AppState;
 
+const PROVISIONAL_PROFILE_NAME: &str = "Pending account";
+const WINDOWS_MANAGER_STORAGE_MODE: StorageMode = StorageMode::File;
+
 pub fn create_profile(
     state: &AppState,
     display_name: String,
@@ -25,7 +28,7 @@ pub fn create_profile(
         plan_type: None,
         windows_codex_home: String::new(),
         wsl_codex_home: String::new(),
-        windows_storage_mode: StorageMode::Keyring,
+        windows_storage_mode: WINDOWS_MANAGER_STORAGE_MODE,
         wsl_storage_mode: StorageMode::File,
         workspace_id,
         is_limited: false,
@@ -38,6 +41,35 @@ pub fn create_profile(
     state.db.record_activity(
         "profile",
         &format!("Created profile {}", profile.display_name),
+    )?;
+    Ok(profile)
+}
+
+pub fn create_pending_login_profile(
+    state: &AppState,
+    workspace_id: Option<String>,
+) -> Result<Profile> {
+    let id = Uuid::new_v4().to_string();
+    let profile = Profile {
+        id,
+        display_name: PROVISIONAL_PROFILE_NAME.to_string(),
+        chatgpt_account_id: None,
+        plan_type: None,
+        windows_codex_home: String::new(),
+        wsl_codex_home: String::new(),
+        windows_storage_mode: WINDOWS_MANAGER_STORAGE_MODE,
+        wsl_storage_mode: StorageMode::File,
+        workspace_id,
+        is_limited: false,
+        last_snapshot_at: None,
+        is_active: state.db.list_profiles()?.is_empty(),
+    };
+    let profile = rewrite_profile_paths(state, profile);
+    ensure_profile_homes(state, &profile)?;
+    state.db.upsert_profile(&profile)?;
+    state.db.record_activity(
+        "profile",
+        &format!("Created pending login profile {}", profile.id),
     )?;
     Ok(profile)
 }
@@ -106,13 +138,13 @@ fn import_windows_source(
     let workspace_id = auth::workspace_id_from_config(&config);
     let payload = payload.unwrap_or_default();
     let mut profile = find_or_create_profile(state, known_profiles, &payload, workspace_id);
-    profile.windows_storage_mode = storage_mode.clone();
+    profile.windows_storage_mode = WINDOWS_MANAGER_STORAGE_MODE;
     ensure_profile_homes(state, &profile)?;
 
     if !matches!(storage_mode, StorageMode::Unsupported) {
         auth::write_auth(
             &environment::manager_windows_home(&state.app_root, &profile.id),
-            storage_mode,
+            WINDOWS_MANAGER_STORAGE_MODE,
             &payload,
         )?;
     }
@@ -189,7 +221,7 @@ fn find_or_create_profile(
             plan_type: None,
             windows_codex_home: String::new(),
             wsl_codex_home: String::new(),
-            windows_storage_mode: StorageMode::Keyring,
+            windows_storage_mode: WINDOWS_MANAGER_STORAGE_MODE,
             wsl_storage_mode: StorageMode::File,
             workspace_id,
             is_limited: false,
@@ -222,26 +254,53 @@ pub fn switch_active(state: &AppState, profile_id: &str) -> Result<BootstrapStat
 }
 
 pub fn refresh_auth_status(state: &AppState, profile_id: &str) -> Result<Profile> {
-    let mut profile = state.db.get_profile(profile_id)?;
-    let windows_home = environment::manager_windows_home(&state.app_root, &profile.id);
-    let wsl_home = environment::manager_wsl_home_windows_path(&state.app_root, &profile.id);
-    let windows_payload =
-        auth::read_auth(&windows_home, profile.windows_storage_mode.clone()).unwrap_or(None);
-    let wsl_payload = auth::read_auth(&wsl_home, StorageMode::File).unwrap_or(None);
-    let payload = windows_payload.or(wsl_payload);
-    if let Some(payload) = payload {
-        profile.chatgpt_account_id = payload.account_id;
+    let profile = state.db.get_profile(profile_id)?;
+    let profile = finalize_profile_from_auth(state, profile, true)?;
+    Ok(profile)
+}
+
+pub fn ensure_windows_file_storage(
+    state: &AppState,
+    mut profile: Profile,
+    record_activity: bool,
+) -> Result<Profile> {
+    if matches!(profile.windows_storage_mode, StorageMode::File) {
+        return Ok(profile);
     }
+
+    let windows_home = environment::manager_windows_home(&state.app_root, &profile.id);
+    let existing_payload = auth::read_auth(&windows_home, profile.windows_storage_mode.clone())?;
+    let previous_mode = profile.windows_storage_mode.clone();
+
+    profile.windows_storage_mode = WINDOWS_MANAGER_STORAGE_MODE;
+    ensure_profile_homes(state, &profile)?;
+
+    if let Some(payload) = existing_payload {
+        auth::write_auth(&windows_home, WINDOWS_MANAGER_STORAGE_MODE, &payload)?;
+    }
+
+    if matches!(previous_mode, StorageMode::Keyring) {
+        let _ = auth::delete_auth(&windows_home, previous_mode);
+    }
+
     state.db.upsert_profile(&profile)?;
-    state.db.record_activity(
-        "auth",
-        &format!("Refreshed auth status for {}.", profile.display_name),
-    )?;
+
+    if record_activity {
+        state.db.record_activity(
+            "warning",
+            &format!(
+                "Switched {} to file-backed Windows auth storage because the Windows credential store cannot reliably persist larger login payloads.",
+                profile.display_name
+            ),
+        )?;
+    }
+
     Ok(profile)
 }
 
 pub fn sync_profile_copy_from_canonical(state: &AppState, profile: &Profile) -> Result<()> {
-    ensure_profile_homes(state, profile)?;
+    let profile = ensure_windows_file_storage(state, profile.clone(), false)?;
+    ensure_profile_homes(state, &profile)?;
     let windows_home = environment::manager_windows_home(&state.app_root, &profile.id);
     let wsl_home = environment::manager_wsl_home_windows_path(&state.app_root, &profile.id);
     let windows_payload = auth::read_auth(&windows_home, profile.windows_storage_mode.clone())?;
@@ -275,47 +334,78 @@ pub fn sync_profile_homes(state: &AppState, profile_id: &str) -> Result<Profile>
     refresh_auth_status(state, profile_id)
 }
 
-pub fn import_auth_payload(
+pub fn refresh_all_auth_statuses(state: &AppState) -> Result<()> {
+    for profile in state.db.list_profiles()? {
+        let _ = finalize_profile_from_auth(state, profile, false)?;
+    }
+    Ok(())
+}
+
+fn finalize_profile_from_auth(
     state: &AppState,
-    profile_id: &str,
-    payload: AuthPayload,
-    target_windows: bool,
-    storage_mode: StorageMode,
+    mut profile: Profile,
+    record_activity: bool,
 ) -> Result<Profile> {
-    let mut profile = state.db.get_profile(profile_id)?;
-    let home = if target_windows {
-        profile.windows_storage_mode = storage_mode.clone();
-        environment::manager_windows_home(&state.app_root, &profile.id)
-    } else {
-        profile.wsl_storage_mode = StorageMode::File;
-        environment::manager_wsl_home_windows_path(&state.app_root, &profile.id)
-    };
-    auth::write_manager_config(
-        &home,
-        if target_windows {
-            profile.windows_storage_mode.clone()
-        } else {
-            profile.wsl_storage_mode.clone()
-        },
-        profile.workspace_id.as_deref(),
-    )?;
-    auth::write_auth(
-        &home,
-        if target_windows {
-            profile.windows_storage_mode.clone()
-        } else {
-            profile.wsl_storage_mode.clone()
-        },
-        &payload,
-    )?;
-    profile.chatgpt_account_id = payload.account_id.clone();
+    profile = ensure_windows_file_storage(state, profile, false)?;
+    let windows_home = environment::manager_windows_home(&state.app_root, &profile.id);
+    let wsl_home = environment::manager_wsl_home_windows_path(&state.app_root, &profile.id);
+    let windows_payload = auth::read_auth(&windows_home, profile.windows_storage_mode.clone())?;
+    let wsl_payload = auth::read_auth(&wsl_home, StorageMode::File)?;
+    let payload = windows_payload.or(wsl_payload);
+
+    if let Some(payload) = payload {
+        sync_payload_to_managed_homes(state, &profile, &payload)?;
+        profile.chatgpt_account_id = payload.account_id.clone();
+        if should_autoname(&profile) {
+            profile.display_name = derive_profile_name(&profile, &payload);
+        }
+    }
+
     state.db.upsert_profile(&profile)?;
-    sync_profile_copy_from_canonical(state, &profile)?;
-    state.db.record_activity(
-        "auth",
-        &format!("Imported auth payload into {}.", profile.display_name),
-    )?;
+    if record_activity {
+        state.db.record_activity(
+            "auth",
+            &format!("Refreshed auth status for {}.", profile.display_name),
+        )?;
+    }
     Ok(profile)
+}
+
+fn should_autoname(profile: &Profile) -> bool {
+    profile.display_name == PROVISIONAL_PROFILE_NAME || profile.display_name.starts_with("Account ")
+}
+
+fn derive_profile_name(profile: &Profile, payload: &AuthPayload) -> String {
+    if let Some(workspace_id) = profile
+        .workspace_id
+        .as_ref()
+        .filter(|value| !value.is_empty())
+    {
+        return workspace_id.clone();
+    }
+
+    if let Some(account_id) = payload
+        .account_id
+        .as_ref()
+        .filter(|value| !value.is_empty())
+    {
+        let short = &account_id[..account_id.len().min(8)];
+        return format!("Account {short}");
+    }
+
+    profile.display_name.clone()
+}
+
+fn sync_payload_to_managed_homes(
+    state: &AppState,
+    profile: &Profile,
+    payload: &AuthPayload,
+) -> Result<()> {
+    let windows_home = environment::manager_windows_home(&state.app_root, &profile.id);
+    let wsl_home = environment::manager_wsl_home_windows_path(&state.app_root, &profile.id);
+    auth::write_auth(&windows_home, profile.windows_storage_mode.clone(), payload)?;
+    auth::write_auth(&wsl_home, StorageMode::File, payload)?;
+    Ok(())
 }
 
 fn _copy_text_file_if_present(source: &Path, target: &Path) -> Result<()> {
@@ -325,4 +415,143 @@ fn _copy_text_file_if_present(source: &Path, target: &Path) -> Result<()> {
         std::fs::write(target, raw).with_context(|| format!("write {}", target.display()))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::create_pending_login_profile;
+    use super::ensure_windows_file_storage;
+    use super::refresh_auth_status;
+    use crate::auth::read_auth;
+    use crate::auth::write_auth;
+    use crate::db::Database;
+    use crate::models::AuthPayload;
+    use crate::models::StorageMode;
+    use crate::state::AppState;
+    use std::collections::HashMap;
+    use std::fs;
+    use std::path::Path;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+    use uuid::Uuid;
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("cmam-{label}-{}", Uuid::new_v4()));
+            fs::create_dir_all(&path).expect("create temp dir");
+            Self { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn test_state(root: &Path) -> AppState {
+        AppState {
+            app_root: root.to_path_buf(),
+            db: Database::new(root.join("manager.sqlite3")).expect("db"),
+            sessions: Mutex::new(HashMap::new()),
+            allow_store_only_hot_swap: false,
+        }
+    }
+
+    #[test]
+    fn pending_login_profile_starts_unauthenticated() {
+        let temp = TempDir::new("pending-login");
+        let state = test_state(temp.path());
+        let profile =
+            create_pending_login_profile(&state, Some("workspace-a".into())).expect("profile");
+
+        assert_eq!(profile.display_name, "Pending account");
+        assert!(profile.chatgpt_account_id.is_none());
+        assert!(Path::new(&profile.windows_codex_home).exists());
+        assert_eq!(profile.windows_storage_mode, StorageMode::File);
+    }
+
+    #[test]
+    fn ensure_windows_file_storage_migrates_existing_profile_mode() {
+        let temp = TempDir::new("windows-storage-migration");
+        let state = test_state(temp.path());
+        let profile =
+            create_pending_login_profile(&state, Some("workspace-a".into())).expect("profile");
+
+        let mut stored = state.db.get_profile(&profile.id).expect("stored profile");
+        stored.windows_storage_mode = StorageMode::Keyring;
+        state
+            .db
+            .upsert_profile(&stored)
+            .expect("persist legacy mode");
+
+        let updated = ensure_windows_file_storage(&state, stored, false).expect("migrate profile");
+        let config =
+            std::fs::read_to_string(Path::new(&updated.windows_codex_home).join("config.toml"))
+                .expect("read config");
+
+        assert_eq!(updated.windows_storage_mode, StorageMode::File);
+        assert!(config.contains("cli_auth_credentials_store = \"file\""));
+    }
+
+    #[test]
+    fn refresh_auth_status_syncs_homes_and_autonames_pending_profile() {
+        let temp = TempDir::new("profile-refresh");
+        let state = test_state(temp.path());
+        let profile =
+            create_pending_login_profile(&state, Some("workspace-a".into())).expect("profile");
+        let payload = AuthPayload {
+            auth_mode: Some("chatgpt".into()),
+            openai_api_key: None,
+            id_token: Some("id".into()),
+            access_token: Some("access".into()),
+            refresh_token: Some("refresh".into()),
+            account_id: Some("acct-import".into()),
+            last_refresh: Some("2026-03-13T00:00:00Z".into()),
+        };
+        write_auth(
+            Path::new(&profile.windows_codex_home),
+            StorageMode::File,
+            &payload,
+        )
+        .expect("write auth");
+
+        let updated = {
+            let mut profile = state.db.get_profile(&profile.id).expect("stored profile");
+            profile.windows_storage_mode = StorageMode::File;
+            state
+                .db
+                .upsert_profile(&profile)
+                .expect("persist storage mode");
+            refresh_auth_status(&state, &profile.id).expect("refresh")
+        };
+
+        let windows = read_auth(Path::new(&updated.windows_codex_home), StorageMode::File)
+            .expect("read windows auth")
+            .expect("windows auth exists");
+        let wsl_windows_path = state
+            .app_root
+            .join("profiles")
+            .join("wsl")
+            .join(&updated.id)
+            .join("codex-home");
+        let wsl = read_auth(&wsl_windows_path, StorageMode::File)
+            .expect("read wsl auth")
+            .expect("wsl auth exists");
+
+        assert_eq!(updated.chatgpt_account_id.as_deref(), Some("acct-import"));
+        assert_eq!(updated.display_name, "workspace-a");
+        assert_eq!(windows.account_id.as_deref(), Some("acct-import"));
+        assert_eq!(wsl.account_id.as_deref(), Some("acct-import"));
+        assert_eq!(windows.access_token, payload.access_token);
+        assert_eq!(wsl.refresh_token, payload.refresh_token);
+    }
 }

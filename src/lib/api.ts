@@ -1,114 +1,98 @@
 import { invoke } from "@tauri-apps/api/core";
+import { mockInvoke } from "./mock-api";
 import type {
   ActionResponse,
-  AuthPayload,
   BootstrapState,
+  ExternalControlScope,
   ManagedSession,
   Profile,
   RateLimitSnapshotRecord,
   RuntimeKind,
-  StorageMode,
 } from "./types";
 
+function hasTauriInvoke() {
+  if (typeof window === "undefined") {
+    return false;
+  }
+
+  return typeof (window as Window & { __TAURI_INTERNALS__?: { invoke?: unknown } })
+    .__TAURI_INTERNALS__?.invoke === "function";
+}
+
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  if (hasTauriInvoke()) {
+    return invoke(command, args) as Promise<T>;
+  }
+
+  return mockInvoke(command as never, args as never) as Promise<T>;
+}
+
 export async function bootstrapState(): Promise<BootstrapState> {
-  return invoke("bootstrap_state");
+  return call("bootstrap_state");
 }
 
 export async function importExistingProfiles(): Promise<ActionResponse<BootstrapState>> {
-  return invoke("profiles_import_existing");
+  return call("profiles_import_existing");
 }
 
 export async function createProfile(
   displayName: string,
   workspaceId: string | null,
 ): Promise<ActionResponse<Profile>> {
-  return invoke("profiles_create", { displayName, workspaceId });
+  return call("profiles_create", { displayName, workspaceId });
+}
+
+export async function beginChatgptLogin(
+  workspaceId: string | null,
+  runtime: RuntimeKind,
+): Promise<ActionResponse<Profile>> {
+  return call("profiles_begin_chatgpt_login", { workspaceId, runtime });
 }
 
 export async function switchActiveProfile(
   profileId: string,
 ): Promise<ActionResponse<BootstrapState>> {
-  return invoke("profiles_switch_active", { profileId });
+  return call("profiles_switch_active", { profileId });
 }
 
 export async function refreshAuthStatus(
   profileId: string,
 ): Promise<ActionResponse<Profile>> {
-  return invoke("auth_refresh_status", { profileId });
+  return call("auth_refresh_status", { profileId });
 }
 
 export async function loginChatgpt(
   profileId: string,
   runtime: RuntimeKind,
 ): Promise<ActionResponse<ManagedSession | null>> {
-  return invoke("auth_login_chatgpt", { profileId, runtime });
-}
-
-export async function importTokens(
-  profileId: string,
-  target: RuntimeKind,
-  payload: AuthPayload,
-  storageMode: StorageMode | null,
-): Promise<ActionResponse<Profile>> {
-  return invoke("auth_import_tokens", { profileId, target, payload, storageMode });
+  return call("auth_login_chatgpt", { profileId, runtime });
 }
 
 export async function refreshLimits(
   profileId: string | null,
 ): Promise<ActionResponse<RateLimitSnapshotRecord[]>> {
-  return invoke("limits_refresh", { profileId });
+  return call("limits_refresh", { profileId });
 }
 
 export async function subscribeLimits(
   profileId: string | null,
 ): Promise<ActionResponse<RateLimitSnapshotRecord[]>> {
-  return invoke("limits_subscribe", { profileId });
+  return call("limits_subscribe", { profileId });
 }
 
-export async function startWindowsCli(
-  profileId: string,
-  prompt: string | null,
-  workingDir: string | null,
-): Promise<ActionResponse<ManagedSession>> {
-  return invoke("launch_start_windows_cli", { profileId, prompt, workingDir });
-}
-
-export async function startWslCli(
-  profileId: string,
-  prompt: string | null,
-  workingDir: string | null,
-  distro: string | null,
-): Promise<ActionResponse<ManagedSession>> {
-  return invoke("launch_start_wsl_cli", { profileId, prompt, workingDir, distro });
-}
-
-export async function startDesktopApp(
-  profileId: string,
-): Promise<ActionResponse<ManagedSession>> {
-  return invoke("launch_start_desktop_app", { profileId });
-}
-
-export async function experimentalHotSwap(
-  sessionId: string,
+export async function applyProfileToExternalScope(
+  controlScopeId: string,
   targetProfileId: string,
-): Promise<ActionResponse<ManagedSession>> {
-  return invoke("swap_experimental_hot_swap", { sessionId, targetProfileId });
-}
-
-export async function forceRelaunch(
-  sessionId: string,
-  targetProfileId: string,
-): Promise<ActionResponse<ManagedSession>> {
-  return invoke("swap_force_relaunch", { sessionId, targetProfileId });
+): Promise<ActionResponse<ExternalControlScope>> {
+  return call("external_apply_profile", { controlScopeId, targetProfileId });
 }
 
 export async function detectWslDistros(): Promise<ActionResponse<string[]>> {
-  return invoke("wsl_detect_distros");
+  return call("wsl_detect_distros");
 }
 
 export async function syncProfileHomes(
   profileId: string,
 ): Promise<ActionResponse<Profile>> {
-  return invoke("wsl_sync_profile_homes", { profileId });
+  return call("wsl_sync_profile_homes", { profileId });
 }
-

@@ -1,6 +1,7 @@
 mod auth;
 mod db;
 mod environment;
+mod external;
 mod launch;
 mod models;
 mod profiles;
@@ -12,13 +13,12 @@ use std::process::Command;
 
 use anyhow::Context;
 use models::ActionResponse;
-use models::AuthPayload;
 use models::BootstrapState;
+use models::ExternalControlScope;
 use models::ManagedSession;
 use models::Profile;
 use models::RateLimitSnapshotRecord;
 use models::RuntimeKind;
-use models::StorageMode;
 use tauri::Manager;
 use tauri::State;
 
@@ -35,8 +35,83 @@ fn string_error(error: anyhow::Error) -> String {
     error.to_string()
 }
 
+fn start_chatgpt_login_for_profile(
+    state: &AppState,
+    profile_id: &str,
+    runtime: RuntimeKind,
+) -> Result<Option<ManagedSession>, anyhow::Error> {
+    let profile = match runtime {
+        RuntimeKind::WindowsCli | RuntimeKind::DesktopApp => {
+            let profile = state.db.get_profile(profile_id)?;
+            profiles::ensure_windows_file_storage(state, profile, true)?
+        }
+        RuntimeKind::WslCli => state.db.get_profile(profile_id)?,
+    };
+    let home = match runtime {
+        RuntimeKind::WindowsCli | RuntimeKind::DesktopApp => {
+            environment::manager_windows_home(&state.app_root, &profile.id)
+        }
+        RuntimeKind::WslCli => {
+            environment::manager_wsl_home_windows_path(&state.app_root, &profile.id)
+        }
+    };
+
+    let mut command = match runtime {
+        RuntimeKind::WindowsCli | RuntimeKind::DesktopApp => {
+            let executable = environment::detect_executables()?
+                .into_iter()
+                .find(|entry| entry.kind == "windowsCli" && entry.status == "detected")
+                .and_then(|entry| entry.path)
+                .ok_or_else(|| anyhow::anyhow!("Windows Codex CLI executable was not detected"))?;
+            let mut command = environment::command_for_windows_launcher(&executable);
+            command.env("CODEX_HOME", &home).arg("login");
+            command
+        }
+        RuntimeKind::WslCli => {
+            let session_home = environment::windows_path_to_wsl(&home).ok_or_else(|| {
+                anyhow::anyhow!("Could not derive WSL path for the selected profile")
+            })?;
+            let mut command = Command::new("wsl.exe");
+            command.args([
+                "-e",
+                "sh",
+                "-lc",
+                &format!(
+                    "export CODEX_HOME='{}'; codex login",
+                    session_home.replace('\'', "'\"'\"'")
+                ),
+            ]);
+            command
+        }
+    };
+
+    let child = command.spawn()?;
+    state.db.record_activity(
+        "login",
+        &format!(
+            "Started ChatGPT login flow for {} via {:?}.",
+            profile.display_name, runtime
+        ),
+    )?;
+
+    Ok(Some(ManagedSession {
+        id: uuid::Uuid::new_v4().to_string(),
+        profile_id: profile.id,
+        runtime,
+        executable: "codex login".to_string(),
+        cwd: None,
+        args: vec!["login".to_string()],
+        pid: Some(child.id()),
+        started_at: chrono::Utc::now().timestamp(),
+        status: models::SessionStatus::Running,
+        supports_hot_swap: false,
+        session_codex_home: home.to_string_lossy().to_string(),
+    }))
+}
+
 #[tauri::command]
 fn bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapState, String> {
+    profiles::refresh_all_auth_statuses(&state).map_err(string_error)?;
     state.bootstrap().map_err(string_error)
 }
 
@@ -63,6 +138,36 @@ fn profiles_create(
 }
 
 #[tauri::command]
+fn profiles_begin_chatgpt_login(
+    state: State<'_, AppState>,
+    workspace_id: Option<String>,
+    runtime: RuntimeKind,
+) -> Result<ActionResponse<Profile>, String> {
+    let profile =
+        profiles::create_pending_login_profile(&state, workspace_id).map_err(string_error)?;
+
+    let message = match start_chatgpt_login_for_profile(&state, &profile.id, runtime) {
+        Ok(_) => "Created a pending profile and started ChatGPT login.".to_string(),
+        Err(error) => {
+            state
+                .db
+                .record_activity(
+                    "warning",
+                    &format!(
+                        "Created pending profile {}, but could not start login: {}",
+                        profile.id, error
+                    ),
+                )
+                .map_err(string_error)?;
+            "Created a pending profile, but login did not start. You can retry from the profile."
+                .to_string()
+        }
+    };
+
+    Ok(ok(message, profile))
+}
+
+#[tauri::command]
 fn profiles_switch_active(
     state: State<'_, AppState>,
     profile_id: String,
@@ -84,100 +189,16 @@ fn auth_refresh_status(
 }
 
 #[tauri::command]
-fn auth_import_tokens(
-    state: State<'_, AppState>,
-    profile_id: String,
-    target: RuntimeKind,
-    payload: AuthPayload,
-    storage_mode: Option<StorageMode>,
-) -> Result<ActionResponse<Profile>, String> {
-    let target_windows = matches!(target, RuntimeKind::WindowsCli | RuntimeKind::DesktopApp);
-    let profile = profiles::import_auth_payload(
-        &state,
-        &profile_id,
-        payload,
-        target_windows,
-        storage_mode.unwrap_or(StorageMode::File),
-    )
-    .map_err(string_error)?;
-    Ok(ok(
-        "Imported auth payload into the managed profile.",
-        profile,
-    ))
-}
-
-#[tauri::command]
 fn auth_login_chatgpt(
     state: State<'_, AppState>,
     profile_id: String,
     runtime: RuntimeKind,
 ) -> Result<ActionResponse<Option<ManagedSession>>, String> {
-    let profile = state.db.get_profile(&profile_id).map_err(string_error)?;
-    let home = match runtime {
-        RuntimeKind::WindowsCli | RuntimeKind::DesktopApp => {
-            environment::manager_windows_home(&state.app_root, &profile.id)
-        }
-        RuntimeKind::WslCli => {
-            environment::manager_wsl_home_windows_path(&state.app_root, &profile.id)
-        }
-    };
-
-    let mut command = match runtime {
-        RuntimeKind::WindowsCli | RuntimeKind::DesktopApp => {
-            let executable = environment::detect_executables()
-                .map_err(string_error)?
-                .into_iter()
-                .find(|entry| entry.kind == "windowsCli" && entry.status == "detected")
-                .and_then(|entry| entry.path)
-                .ok_or_else(|| "Windows Codex CLI executable was not detected".to_string())?;
-            let mut command = Command::new(executable);
-            command.env("CODEX_HOME", &home).arg("login");
-            command
-        }
-        RuntimeKind::WslCli => {
-            let session_home = environment::windows_path_to_wsl(&home)
-                .ok_or_else(|| "Could not derive WSL path for the selected profile".to_string())?;
-            let mut command = Command::new("wsl.exe");
-            command.args([
-                "-e",
-                "sh",
-                "-lc",
-                &format!(
-                    "export CODEX_HOME='{}'; codex login",
-                    session_home.replace('\'', "'\"'\"'")
-                ),
-            ]);
-            command
-        }
-    };
-
-    let child = command.spawn().map_err(|error| error.to_string())?;
-    state
-        .db
-        .record_activity(
-            "login",
-            &format!(
-                "Started ChatGPT login flow for {} via {:?}.",
-                profile.display_name, runtime
-            ),
-        )
-        .map_err(string_error)?;
-
+    let session =
+        start_chatgpt_login_for_profile(&state, &profile_id, runtime).map_err(string_error)?;
     Ok(ok(
         "Started the Codex-managed ChatGPT login flow in a separate process.",
-        Some(ManagedSession {
-            id: uuid::Uuid::new_v4().to_string(),
-            profile_id,
-            runtime,
-            executable: "codex login".to_string(),
-            cwd: None,
-            args: vec!["login".to_string()],
-            pid: Some(child.id()),
-            started_at: chrono::Utc::now().timestamp(),
-            status: models::SessionStatus::Running,
-            supports_hot_swap: false,
-            session_codex_home: home.to_string_lossy().to_string(),
-        }),
+        session,
     ))
 }
 
@@ -186,16 +207,14 @@ fn limits_refresh(
     state: State<'_, AppState>,
     profile_id: Option<String>,
 ) -> Result<ActionResponse<Vec<RateLimitSnapshotRecord>>, String> {
+    let profiles = state.db.list_profiles().map_err(string_error)?;
+    let environment = environment::capture_environment(&state.db).map_err(string_error)?;
+    let external_state =
+        external::collect_external_state(&state, &profiles, &environment).map_err(string_error)?;
     let profile_ids = if let Some(profile_id) = profile_id {
         vec![profile_id]
     } else {
-        state
-            .db
-            .list_profiles()
-            .map_err(string_error)?
-            .into_iter()
-            .map(|profile| profile.id)
-            .collect()
+        profiles.into_iter().map(|profile| profile.id).collect()
     };
 
     let mut snapshots = Vec::new();
@@ -214,6 +233,12 @@ fn limits_refresh(
                     .map(|session| session.spec.session_home_windows_path.clone()),
             );
         }
+        let external_homes = external::external_home_paths_for_profile(
+            &external_state.control_scopes,
+            &profile.id,
+        )
+        .map_err(string_error)?;
+        homes.extend(external_homes);
         let mut refreshed =
             rate_limits::refresh_profile_limits_from_homes(&state.db, &profile, &homes)
                 .map_err(string_error)?;
@@ -327,6 +352,24 @@ fn swap_force_relaunch(
 }
 
 #[tauri::command]
+fn external_apply_profile(
+    state: State<'_, AppState>,
+    control_scope_id: String,
+    target_profile_id: String,
+) -> Result<ActionResponse<ExternalControlScope>, String> {
+    let profile = state
+        .db
+        .get_profile(&target_profile_id)
+        .map_err(string_error)?;
+    let scope =
+        external::apply_profile_to_scope(&state, &control_scope_id, &profile).map_err(string_error)?;
+    Ok(ok(
+        "Applied the selected profile to the external Codex runtime scope. Running Codex surfaces may need a manual restart to pick up the new auth.",
+        scope,
+    ))
+}
+
+#[tauri::command]
 fn wsl_detect_distros(state: State<'_, AppState>) -> Result<ActionResponse<Vec<String>>, String> {
     let distros = environment::detect_wsl_distros().map_err(string_error)?;
     state
@@ -368,9 +411,9 @@ pub fn run() {
             bootstrap_state,
             profiles_import_existing,
             profiles_create,
+            profiles_begin_chatgpt_login,
             profiles_switch_active,
             auth_refresh_status,
-            auth_import_tokens,
             auth_login_chatgpt,
             limits_refresh,
             limits_subscribe,
@@ -379,6 +422,7 @@ pub fn run() {
             launch_start_desktop_app,
             swap_experimental_hot_swap,
             swap_force_relaunch,
+            external_apply_profile,
             wsl_detect_distros,
             wsl_sync_profile_homes
         ])

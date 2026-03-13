@@ -3,7 +3,7 @@ import type { Profile, RateLimitSnapshotRecord, RuntimeKind } from "../lib/types
 interface ProfileCardProps {
   profile: Profile;
   snapshot?: RateLimitSnapshotRecord;
-  sessionsCount: number;
+  liveProcessCount: number;
   runtime: RuntimeKind;
   isSelected: boolean;
   onSelect: (profileId: string) => void;
@@ -24,7 +24,7 @@ function runtimeStoreLabel(profile: Profile, runtime: RuntimeKind) {
 export function ProfileCard({
   profile,
   snapshot,
-  sessionsCount,
+  liveProcessCount,
   runtime,
   isSelected,
   onSelect,
@@ -49,7 +49,7 @@ export function ProfileCard({
       <span>{runtimeStoreLabel(profile, runtime)}</span>
       <span>
         {primaryPercent ? `${primaryPercent} primary` : "No limit sample"}
-        {sessionsCount ? ` · ${sessionsCount} active` : ""}
+        {liveProcessCount ? ` · ${liveProcessCount} live` : ""}
       </span>
     </button>
   );

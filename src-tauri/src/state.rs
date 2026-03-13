@@ -7,6 +7,7 @@ use anyhow::Result;
 
 use crate::db::Database;
 use crate::environment;
+use crate::external;
 use crate::models::BootstrapState;
 use crate::models::ManagedSession;
 use crate::models::RuntimeKind;
@@ -56,11 +57,15 @@ impl AppState {
 
     pub fn bootstrap(&self) -> Result<BootstrapState> {
         let environment = environment::capture_environment(&self.db)?;
+        let profiles = self.db.list_profiles()?;
+        let external_state = external::collect_external_state(self, &profiles, &environment)?;
         Ok(BootstrapState {
-            profiles: self.db.list_profiles()?,
+            profiles,
             latest_snapshots: self.db.list_snapshots(None)?,
             environment,
             activities: self.db.list_activities(24)?,
+            external_runtime_detections: external_state.detections,
+            external_control_scopes: external_state.control_scopes,
             sessions: self.list_sessions(),
         })
     }

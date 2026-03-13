@@ -1,44 +1,28 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  applyProfileToExternalScope,
+  beginChatgptLogin,
   bootstrapState,
-  createProfile,
   detectWslDistros,
-  experimentalHotSwap,
-  forceRelaunch,
   importExistingProfiles,
-  importTokens,
   loginChatgpt,
   refreshAuthStatus,
   refreshLimits,
-  startDesktopApp,
-  startWindowsCli,
-  startWslCli,
   switchActiveProfile,
   syncProfileHomes,
 } from "./lib/api";
 import { EnvironmentPanel } from "./components/EnvironmentPanel";
+import { ExternalRuntimeList } from "./components/ExternalRuntimeList";
 import { LimitBars } from "./components/LimitBars";
 import { ProfileCard } from "./components/ProfileCard";
 import { formatTimestamp } from "./lib/format";
 import type {
   ActivityEntry,
-  AuthPayload,
   BootstrapState,
-  ManagedSession,
   Profile,
   RateLimitSnapshotRecord,
   RuntimeKind,
 } from "./lib/types";
-
-const EMPTY_TOKENS: AuthPayload = {
-  authMode: "chatgpt",
-  openaiApiKey: null,
-  idToken: null,
-  accessToken: null,
-  refreshToken: null,
-  accountId: null,
-  lastRefresh: null,
-};
 
 const RUNTIMES: Array<{ id: RuntimeKind; short: string; label: string }> = [
   { id: "windowsCli", short: "W", label: "Windows" },
@@ -55,7 +39,7 @@ function statusTone(entry: ActivityEntry["kind"]) {
     return "warn";
   }
 
-  if (entry === "auth" || entry === "import" || entry === "sync") {
+  if (entry === "auth" || entry === "import" || entry === "sync" || entry === "external") {
     return "ok";
   }
 
@@ -84,7 +68,6 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [lastLoadedAt, setLastLoadedAt] = useState<number | null>(null);
-  const [newProfileName, setNewProfileName] = useState("Workspace Rotation");
   const [workspaceId, setWorkspaceId] = useState("");
   const [selectedRuntime, setSelectedRuntime] = useState<RuntimeKind>("windowsCli");
   const [selectedProfileByRuntime, setSelectedProfileByRuntime] = useState<
@@ -94,10 +77,6 @@ function App() {
     wslCli: null,
     desktopApp: null,
   });
-  const [importTargetRuntime, setImportTargetRuntime] =
-    useState<RuntimeKind>("windowsCli");
-  const [tokenDraft, setTokenDraft] = useState<AuthPayload>(EMPTY_TOKENS);
-  const [swapTargetProfileId, setSwapTargetProfileId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
   async function load() {
@@ -162,27 +141,59 @@ function App() {
     [selectedProfile, snapshotMap],
   );
 
-  const activeSessions = useMemo(() => state?.sessions ?? [], [state]);
-
-  const selectedSessions = useMemo(
-    () =>
-      selectedProfile
-        ? activeSessions.filter((session) => session.profileId === selectedProfile.id)
-        : [],
-    [activeSessions, selectedProfile],
+  const externalRuntimeDetections = useMemo(
+    () => state?.externalRuntimeDetections ?? [],
+    [state],
+  );
+  const externalControlScopes = useMemo(
+    () => state?.externalControlScopes ?? [],
+    [state],
   );
 
-  useEffect(() => {
-    if (!runtimeProfiles.length) {
-      return;
-    }
+  const runtimeDetections = useMemo(
+    () =>
+      externalRuntimeDetections.filter(
+        (detection) => detection.runtimeKind === selectedRuntime,
+      ),
+    [externalRuntimeDetections, selectedRuntime],
+  );
 
-    if (!swapTargetProfileId || swapTargetProfileId === selectedProfileId) {
-      const fallback =
-        runtimeProfiles.find((profile) => profile.id !== selectedProfileId)?.id ?? null;
-      setSwapTargetProfileId(fallback);
+  const liveProcessCountByProfile = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const detection of externalRuntimeDetections) {
+      if (!detection.matchedProfileId) {
+        continue;
+      }
+      map.set(
+        detection.matchedProfileId,
+        (map.get(detection.matchedProfileId) ?? 0) + detection.processes.length,
+      );
     }
-  }, [runtimeProfiles, selectedProfileId, swapTargetProfileId]);
+    return map;
+  }, [externalRuntimeDetections]);
+
+  const totalLiveProcessCount = useMemo(
+    () =>
+      externalRuntimeDetections.reduce(
+        (total, detection) => total + detection.processes.length,
+        0,
+      ),
+    [externalRuntimeDetections],
+  );
+
+  const selectedRuntimeLiveProcessCount = useMemo(
+    () => runtimeDetections.reduce((total, detection) => total + detection.processes.length, 0),
+    [runtimeDetections],
+  );
+
+  const selectedProfileLiveProcessCount =
+    selectedProfile !== null ? (liveProcessCountByProfile.get(selectedProfile.id) ?? 0) : 0;
+  const selectedProfileMatchedSurfaceCount =
+    selectedProfile !== null
+      ? externalRuntimeDetections.filter(
+          (detection) => detection.matchedProfileId === selectedProfile.id,
+        ).length
+      : 0;
 
   async function mutate<T>(work: () => Promise<T>, successMessage?: string) {
     setBusy(true);
@@ -204,10 +215,14 @@ function App() {
 
   async function handleCreateProfile() {
     await mutate(async () => {
-      const response = await createProfile(newProfileName, workspaceId || null);
+      const response = await beginChatgptLogin(workspaceId || null, selectedRuntime);
       setFlash(response.message);
+      setSelectedProfileByRuntime((current) => ({
+        ...current,
+        [selectedRuntime]: response.data.id,
+      }));
       setWorkspaceId("");
-    }, "Created profile");
+    });
   }
 
   async function handleLogin(runtime: RuntimeKind) {
@@ -221,44 +236,19 @@ function App() {
     });
   }
 
-  async function handleImportTokens() {
+  async function handleApplyExternalScope(controlScopeId: string) {
     if (!selectedProfile) {
       return;
     }
 
     await mutate(async () => {
-      const response = await importTokens(
-        selectedProfile.id,
-        importTargetRuntime,
-        tokenDraft,
-        importTargetRuntime === "windowsCli" ? "keyring" : "file",
-      );
-      setFlash(response.message);
-      setTokenDraft(EMPTY_TOKENS);
-    });
-  }
-
-  async function handleHotSwap(session: ManagedSession) {
-    if (!swapTargetProfileId) {
-      return;
-    }
-
-    await mutate(async () => {
-      const response = await experimentalHotSwap(session.id, swapTargetProfileId);
+      const response = await applyProfileToExternalScope(controlScopeId, selectedProfile.id);
       setFlash(response.message);
     });
   }
 
-  async function handleForceRelaunch(session: ManagedSession) {
-    if (!swapTargetProfileId) {
-      return;
-    }
-
-    await mutate(async () => {
-      const response = await forceRelaunch(session.id, swapTargetProfileId);
-      setFlash(response.message);
-    });
-  }
+  const selectedProfileNeedsLogin =
+    selectedProfile !== null && !selectedProfile.chatgptAccountId;
 
   return (
     <div className="desktop-shell">
@@ -281,6 +271,7 @@ function App() {
               className={`rail-item ${runtime.id === selectedRuntime ? "selected" : ""}`}
               onClick={() => setSelectedRuntime(runtime.id)}
               aria-pressed={runtime.id === selectedRuntime}
+              aria-label={runtime.label}
               title={runtime.label}
             >
               {runtime.short}
@@ -322,9 +313,7 @@ function App() {
                 key={profile.id}
                 profile={profile}
                 snapshot={snapshotMap.get(profile.id)}
-                sessionsCount={
-                  activeSessions.filter((session) => session.profileId === profile.id).length
-                }
+                liveProcessCount={liveProcessCountByProfile.get(profile.id) ?? 0}
                 runtime={selectedRuntime}
                 isSelected={profile.id === selectedProfileId}
                 onSelect={(profileId) =>
@@ -339,18 +328,9 @@ function App() {
         </div>
 
         <div className="panel-group">
-          <div className="panel-group-title">Create profile</div>
+          <div className="panel-group-title">Add account</div>
           <label className="field">
-            <span>Name</span>
-            <input
-              value={newProfileName}
-              onChange={(event) => setNewProfileName(event.target.value)}
-              placeholder="Workspace Rotation"
-            />
-          </label>
-
-          <label className="field">
-            <span>Workspace ID</span>
+            <span>Workspace ID (optional)</span>
             <input
               value={workspaceId}
               onChange={(event) => setWorkspaceId(event.target.value)}
@@ -358,7 +338,10 @@ function App() {
             />
           </label>
 
-          <button onClick={handleCreateProfile}>Create profile</button>
+          <button onClick={handleCreateProfile}>
+            Add account in{" "}
+            {RUNTIMES.find((runtime) => runtime.id === selectedRuntime)?.label}
+          </button>
         </div>
       </aside>
 
@@ -380,7 +363,7 @@ function App() {
           </div>
 
           <div className="titlebar-group titlebar-meta">
-            <span>{activeSessions.length} sessions</span>
+            <span>{totalLiveProcessCount} live processes</span>
             <span>{formatTimestamp(lastLoadedAt)}</span>
           </div>
         </header>
@@ -402,7 +385,7 @@ function App() {
                     <div>
                       <h2>{RUNTIMES.find((runtime) => runtime.id === selectedRuntime)?.label}</h2>
                       <p className="workspace-meta">
-                        Runtime overview first, then selected profile actions.
+                        External runtime detection first, then selected profile controls.
                       </p>
                     </div>
                   </div>
@@ -411,6 +394,8 @@ function App() {
                     environment={state.environment}
                     runtime={selectedRuntime}
                     profileCount={runtimeProfiles.length}
+                    detectionCount={runtimeDetections.length}
+                    liveProcessCount={selectedRuntimeLiveProcessCount}
                     onImportExisting={() =>
                       mutate(async () => {
                         const response = await importExistingProfiles();
@@ -451,196 +436,205 @@ function App() {
                     <div>
                       <h2>{selectedProfile.displayName}</h2>
                       <p className="workspace-meta">
-                        {detail(selectedProfile.planType, "Unknown plan")} ·{" "}
-                        {detail(selectedProfile.chatgptAccountId, "Unknown account")} ·{" "}
-                        {detail(selectedProfile.workspaceId, "Any workspace")}
+                        {selectedProfileNeedsLogin
+                          ? "Login required for this profile."
+                          : `${detail(selectedProfile.planType, "Unknown plan")} · ${detail(
+                              selectedProfile.chatgptAccountId,
+                              "Unknown account",
+                            )} · ${detail(selectedProfile.workspaceId, "Any workspace")}`}
                       </p>
                     </div>
                     <div className="workspace-status">
                       <span
-                        className={`status-tag ${selectedProfile.isLimited ? "danger" : "ok"}`}
+                        className={`status-tag ${
+                          selectedProfileNeedsLogin
+                            ? "warn"
+                            : selectedProfile.isLimited
+                              ? "danger"
+                              : "ok"
+                        }`}
                       >
-                        {selectedProfile.isLimited ? "Limited" : "Available"}
+                        {selectedProfileNeedsLogin
+                          ? "Login required"
+                          : selectedProfile.isLimited
+                            ? "Limited"
+                            : "Available"}
                       </span>
                     </div>
                   </div>
                 </section>
 
-                <section className="workspace-block">
-                  <div className="workspace-section-head">
-                    <h3>Limits</h3>
-                    <button
-                      className="secondary"
-                      onClick={() =>
-                        mutate(async () => {
-                          const response = await refreshLimits(selectedProfile.id);
-                          setFlash(response.message);
-                        })
-                      }
-                    >
-                      Refresh
-                    </button>
-                  </div>
-                  <LimitBars snapshot={selectedSnapshot} />
-                </section>
-
-                <section className="workspace-block">
-                  <div className="workspace-section-head">
-                    <h3>Account</h3>
-                    <button
-                      className="secondary"
-                      onClick={() =>
-                        mutate(async () => {
-                          const response = await refreshAuthStatus(selectedProfile.id);
-                          setFlash(response.message);
-                        })
-                      }
-                    >
-                      Refresh auth
-                    </button>
-                  </div>
-
-                  <dl className="detail-grid">
-                    <div>
-                      <dt>Store</dt>
-                      <dd>{runtimeStore(selectedProfile, selectedRuntime)}</dd>
-                    </div>
-                    <div>
-                      <dt>Home</dt>
-                      <dd>
-                        <code>{runtimeHome(selectedProfile, selectedRuntime)}</code>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Last snapshot</dt>
-                      <dd>{formatTimestamp(selectedProfile.lastSnapshotAt)}</dd>
-                    </div>
-                    <div>
-                      <dt>Sessions</dt>
-                      <dd>{selectedSessions.length}</dd>
-                    </div>
-                  </dl>
-                </section>
-
-                <section className="workspace-block">
-                  <div className="workspace-section-head">
-                    <h3>Launch</h3>
-                    <button
-                      className="secondary"
-                      onClick={() =>
-                        mutate(async () => {
-                          const response = await switchActiveProfile(selectedProfile.id);
-                          setFlash(response.message);
-                        })
-                      }
-                    >
-                      {selectedProfile.isActive ? "Already default" : "Set default"}
-                    </button>
-                  </div>
-
-                  <div className="button-row">
-                    {selectedRuntime === "windowsCli" ? (
+                {selectedProfileNeedsLogin ? (
+                  <section className="workspace-block">
+                    <div className="workspace-section-head">
+                      <h3>Login required</h3>
                       <button
+                        className="secondary"
                         onClick={() =>
                           mutate(async () => {
-                            const response = await startWindowsCli(
-                              selectedProfile.id,
-                              null,
-                              null,
-                            );
+                            const response = await refreshAuthStatus(selectedProfile.id);
                             setFlash(response.message);
                           })
                         }
                       >
-                        Start Windows CLI
+                        Refresh auth
                       </button>
-                    ) : null}
+                    </div>
 
-                    {selectedRuntime === "wslCli" ? (
+                    <p className="workspace-meta">
+                      Finish the ChatGPT login flow for this runtime to save the account and enable
+                      external runtime control.
+                    </p>
+
+                    <div className="button-row">
+                      <button onClick={() => handleLogin(selectedRuntime)}>
+                        Continue login in{" "}
+                        {RUNTIMES.find((runtime) => runtime.id === selectedRuntime)?.label}
+                      </button>
                       <button
+                        className="secondary"
                         onClick={() =>
                           mutate(async () => {
-                            const response = await startWslCli(
-                              selectedProfile.id,
-                              null,
-                              null,
-                              null,
-                            );
+                            const response = await syncProfileHomes(selectedProfile.id);
                             setFlash(response.message);
                           })
                         }
                       >
-                        Start WSL CLI
+                        Sync homes
                       </button>
-                    ) : null}
+                    </div>
 
-                    {selectedRuntime === "desktopApp" ? (
-                      <button
-                        onClick={() =>
-                          mutate(async () => {
-                            const response = await startDesktopApp(selectedProfile.id);
-                            setFlash(response.message);
-                          })
-                        }
-                      >
-                        Start Desktop App
-                      </button>
-                    ) : null}
-                  </div>
+                    <details className="details-block">
+                      <summary>Details</summary>
+                      <div className="details-content">
+                        <dl className="detail-grid">
+                          <div>
+                            <dt>Store</dt>
+                            <dd>{runtimeStore(selectedProfile, selectedRuntime)}</dd>
+                          </div>
+                          <div>
+                            <dt>Home</dt>
+                            <dd>
+                              <code>{runtimeHome(selectedProfile, selectedRuntime)}</code>
+                            </dd>
+                          </div>
+                        </dl>
+                      </div>
+                    </details>
+                  </section>
+                ) : (
+                  <>
+                    <section className="workspace-block">
+                      <div className="workspace-section-head">
+                        <h3>Limits</h3>
+                        <button
+                          className="secondary"
+                          onClick={() =>
+                            mutate(async () => {
+                              const response = await refreshLimits(selectedProfile.id);
+                              setFlash(response.message);
+                            })
+                          }
+                        >
+                          Refresh
+                        </button>
+                      </div>
+                      <LimitBars snapshot={selectedSnapshot} />
+                    </section>
 
-                  <div className="button-row secondary-row">
-                    <button
-                      className="secondary"
-                      onClick={() =>
-                        mutate(async () => {
-                          const response = await syncProfileHomes(selectedProfile.id);
-                          setFlash(response.message);
-                        })
-                      }
-                    >
-                      Sync homes
-                    </button>
-                    <button
-                      className="secondary"
-                      onClick={() => handleLogin(selectedRuntime)}
-                    >
-                      Login in {RUNTIMES.find((runtime) => runtime.id === selectedRuntime)?.label}
-                    </button>
-                  </div>
-                </section>
+                    <section className="workspace-block">
+                      <div className="workspace-section-head">
+                        <h3>Account</h3>
+                        <div className="workspace-actions">
+                          <button
+                            className="secondary"
+                            onClick={() =>
+                              mutate(async () => {
+                                const response = await refreshAuthStatus(selectedProfile.id);
+                                setFlash(response.message);
+                              })
+                            }
+                          >
+                            Refresh auth
+                          </button>
+                          <button
+                            className="secondary"
+                            onClick={() =>
+                              mutate(async () => {
+                                const response = await switchActiveProfile(selectedProfile.id);
+                                setFlash(response.message);
+                              })
+                            }
+                          >
+                            {selectedProfile.isActive ? "Already default" : "Set default"}
+                          </button>
+                        </div>
+                      </div>
+
+                      <dl className="detail-grid">
+                        <div>
+                          <dt>Store</dt>
+                          <dd>{runtimeStore(selectedProfile, selectedRuntime)}</dd>
+                        </div>
+                        <div>
+                          <dt>Home</dt>
+                          <dd>
+                            <code>{runtimeHome(selectedProfile, selectedRuntime)}</code>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Last snapshot</dt>
+                          <dd>{formatTimestamp(selectedProfile.lastSnapshotAt)}</dd>
+                        </div>
+                        <div>
+                          <dt>External matches</dt>
+                          <dd>
+                            {selectedProfileMatchedSurfaceCount} surfaces ·{" "}
+                            {selectedProfileLiveProcessCount} live processes
+                          </dd>
+                        </div>
+                      </dl>
+
+                      <div className="button-row secondary-row">
+                        <button
+                          className="secondary"
+                          onClick={() =>
+                            mutate(async () => {
+                              const response = await syncProfileHomes(selectedProfile.id);
+                              setFlash(response.message);
+                            })
+                          }
+                        >
+                          Sync homes
+                        </button>
+                      </div>
+                    </section>
+
+                    <section className="workspace-block">
+                      <div className="workspace-section-head">
+                        <h3>External runtimes</h3>
+                      </div>
+
+                      <p className="workspace-meta">
+                        Detected Codex surfaces outside the manager. Applying a profile here
+                        rewrites the real external runtime home for this scope.
+                      </p>
+
+                      <ExternalRuntimeList
+                        runtime={selectedRuntime}
+                        detections={runtimeDetections}
+                        controlScopes={externalControlScopes}
+                        profiles={runtimeProfiles}
+                        selectedProfile={selectedProfile}
+                        onApplyProfile={handleApplyExternalScope}
+                      />
+                    </section>
+                  </>
+                )}
 
                 <details className="workspace-block secondary-block">
                   <summary>More details</summary>
                   <div className="advanced-content">
-                    <section className="subsection">
-                      <div className="workspace-section-head">
-                        <h3>Sessions</h3>
-                      </div>
-
-                      {activeSessions.length === 0 ? (
-                        <div className="empty-state">No manager-owned sessions are active.</div>
-                      ) : (
-                        <div className="flat-list">
-                          {activeSessions.map((session) => (
-                            <div className="flat-list-row" key={session.id}>
-                              <div>
-                                <strong>{session.runtime}</strong>
-                                <p>
-                                  {session.profileId === selectedProfile.id
-                                    ? "Selected profile"
-                                    : "Another profile"}
-                                </p>
-                              </div>
-                              <div className="row-main">
-                                <code>{session.sessionCodexHome}</code>
-                                <span>{session.status}</span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </section>
-
                     <section className="subsection">
                       <div className="workspace-section-head">
                         <h3>Activity</h3>
@@ -662,145 +656,6 @@ function App() {
                           </div>
                         ))}
                       </div>
-                    </section>
-                  </div>
-                </details>
-
-                <details className="workspace-block secondary-block">
-                  <summary>Advanced</summary>
-                  <div className="advanced-content">
-                    <section className="subsection">
-                      <div className="workspace-section-head">
-                        <h3>Login and token import</h3>
-                      </div>
-
-                      <label className="field">
-                        <span>Target runtime</span>
-                        <select
-                          value={importTargetRuntime}
-                          onChange={(event) =>
-                            setImportTargetRuntime(event.target.value as RuntimeKind)
-                          }
-                        >
-                          <option value="windowsCli">Windows CLI</option>
-                          <option value="wslCli">WSL CLI</option>
-                          <option value="desktopApp">Desktop App</option>
-                        </select>
-                      </label>
-
-                      <div className="token-grid">
-                        <label className="field">
-                          <span>Account ID</span>
-                          <input
-                            value={tokenDraft.accountId ?? ""}
-                            onChange={(event) =>
-                              setTokenDraft((current) => ({
-                                ...current,
-                                accountId: event.target.value,
-                              }))
-                            }
-                          />
-                        </label>
-                        <label className="field">
-                          <span>Access token</span>
-                          <textarea
-                            rows={4}
-                            value={tokenDraft.accessToken ?? ""}
-                            onChange={(event) =>
-                              setTokenDraft((current) => ({
-                                ...current,
-                                accessToken: event.target.value,
-                              }))
-                            }
-                          />
-                        </label>
-                        <label className="field">
-                          <span>Refresh token</span>
-                          <textarea
-                            rows={4}
-                            value={tokenDraft.refreshToken ?? ""}
-                            onChange={(event) =>
-                              setTokenDraft((current) => ({
-                                ...current,
-                                refreshToken: event.target.value,
-                              }))
-                            }
-                          />
-                        </label>
-                        <label className="field">
-                          <span>ID token</span>
-                          <textarea
-                            rows={4}
-                            value={tokenDraft.idToken ?? ""}
-                            onChange={(event) =>
-                              setTokenDraft((current) => ({
-                                ...current,
-                                idToken: event.target.value,
-                              }))
-                            }
-                          />
-                        </label>
-                      </div>
-
-                      <button className="secondary" onClick={handleImportTokens}>
-                        Import tokens
-                      </button>
-                    </section>
-
-                    <section className="subsection">
-                      <div className="workspace-section-head">
-                        <h3>Experimental session controls</h3>
-                      </div>
-
-                      <label className="field">
-                        <span>Target profile</span>
-                        <select
-                          value={swapTargetProfileId ?? ""}
-                          onChange={(event) => setSwapTargetProfileId(event.target.value)}
-                        >
-                          <option value="" disabled>
-                            Select target profile
-                          </option>
-                          {runtimeProfiles
-                            .filter((profile) => profile.id !== selectedProfile.id)
-                            .map((profile) => (
-                              <option key={profile.id} value={profile.id}>
-                                {profile.displayName}
-                              </option>
-                            ))}
-                        </select>
-                      </label>
-
-                      {selectedSessions.length === 0 ? (
-                        <div className="empty-state">
-                          No active sessions are currently attached to this profile.
-                        </div>
-                      ) : (
-                        <div className="flat-list">
-                          {selectedSessions.map((session) => (
-                            <div className="flat-list-row" key={session.id}>
-                              <div>
-                                <strong>{session.runtime}</strong>
-                                <p>{session.executable}</p>
-                              </div>
-                              <div className="row-main">
-                                <button
-                                  className="secondary"
-                                  onClick={() => handleHotSwap(session)}
-                                >
-                                  Hot-swap
-                                </button>
-                                <button
-                                  className="secondary"
-                                  onClick={() => handleForceRelaunch(session)}
-                                >
-                                  Force relaunch
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
                     </section>
                   </div>
                 </details>

@@ -101,6 +101,75 @@ pub fn write_manager_config(
     Ok(())
 }
 
+fn replace_simple_top_level_key(
+    config_toml: &str,
+    key: &str,
+    value: Option<&str>,
+) -> String {
+    let mut lines = Vec::new();
+    let mut replaced = false;
+
+    for line in config_toml.lines() {
+        let trimmed = line.trim_start();
+        let is_match = trimmed.starts_with(key)
+            && trimmed[key.len()..].trim_start().starts_with('=');
+
+        if is_match {
+            if !replaced {
+                if let Some(value) = value {
+                    lines.push(format!("{key} = {value}"));
+                }
+                replaced = true;
+            }
+            continue;
+        }
+
+        lines.push(line.to_string());
+    }
+
+    if !replaced {
+        if let Some(value) = value {
+            let insert_at = lines
+                .iter()
+                .position(|line| line.trim_start().starts_with('['))
+                .unwrap_or(lines.len());
+            lines.insert(insert_at, format!("{key} = {value}"));
+        }
+    }
+
+    let mut next = lines.join("\n");
+    if !next.is_empty() {
+        next.push('\n');
+    }
+    next
+}
+
+pub fn write_external_config(
+    codex_home: &Path,
+    storage_mode: StorageMode,
+    workspace_id: Option<&str>,
+) -> Result<()> {
+    fs::create_dir_all(codex_home)?;
+    let path = codex_home.join("config.toml");
+    let current = fs::read_to_string(&path).unwrap_or_default();
+    let current = replace_simple_top_level_key(
+        &current,
+        "cli_auth_credentials_store",
+        Some(&format!("\"{}\"", storage_mode.as_config_value())),
+    );
+    let next = replace_simple_top_level_key(
+        &current,
+        "forced_chatgpt_workspace_id",
+        workspace_id
+            .filter(|value| !value.is_empty())
+            .map(|value| format!("\"{}\"", value.replace('"', "\\\"")))
+            .as_deref(),
+    );
+
+    fs::write(path, next).context("write external config.toml")?;
+    Ok(())
+}
+
 pub fn read_auth(codex_home: &Path, storage_mode: StorageMode) -> Result<Option<AuthPayload>> {
     match storage_mode {
         StorageMode::File | StorageMode::Auto => {
@@ -226,12 +295,67 @@ impl From<StoredAuth> for AuthPayload {
 #[cfg(test)]
 mod tests {
     use super::compute_keyring_key;
+    use super::read_auth;
+    use super::write_auth;
+    use crate::models::AuthPayload;
+    use crate::models::StorageMode;
+    use std::fs;
     use std::path::Path;
+    use std::path::PathBuf;
+    use uuid::Uuid;
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("cmam-{label}-{}", Uuid::new_v4()));
+            fs::create_dir_all(&path).expect("create temp dir");
+            Self { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
 
     #[test]
     fn keyring_key_matches_cli_prefix_shape() {
         let key = compute_keyring_key(Path::new("C:\\Users\\danal\\.codex"));
         assert!(key.starts_with("cli|"));
         assert_eq!(key.len(), 20);
+    }
+
+    #[test]
+    fn file_auth_roundtrip_preserves_tokens() {
+        let dir = TempDir::new("auth-roundtrip");
+        let payload = AuthPayload {
+            auth_mode: Some("chatgpt".into()),
+            openai_api_key: None,
+            id_token: Some("id-token".into()),
+            access_token: Some("access-token".into()),
+            refresh_token: Some("refresh-token".into()),
+            account_id: Some("acct-123".into()),
+            last_refresh: Some("2026-03-13T00:00:00Z".into()),
+        };
+
+        write_auth(dir.path(), StorageMode::File, &payload).expect("write auth");
+        let read = read_auth(dir.path(), StorageMode::File)
+            .expect("read auth")
+            .expect("auth exists");
+
+        assert_eq!(read.auth_mode, payload.auth_mode);
+        assert_eq!(read.id_token, payload.id_token);
+        assert_eq!(read.access_token, payload.access_token);
+        assert_eq!(read.refresh_token, payload.refresh_token);
+        assert_eq!(read.account_id, payload.account_id);
+        assert_eq!(read.last_refresh, payload.last_refresh);
     }
 }

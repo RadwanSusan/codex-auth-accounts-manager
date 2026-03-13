@@ -163,16 +163,25 @@ fn snapshot_from_rate_limit_payload(
     source: SnapshotSource,
 ) -> Option<RateLimitSnapshotRecord> {
     let object = value.as_object()?;
-    let limit_id =
-        string_field(object, &["limitId", "limit_id"]).unwrap_or_else(|| "codex".to_string());
-    let primary = object
+    let scope = object
+        .get("rate_limits")
+        .and_then(Value::as_object)
+        .unwrap_or(object);
+    let limit_id = string_field(
+        object,
+        &["limitId", "limit_id", "metered_limit_name", "limit_name"],
+    )
+    .unwrap_or_else(|| "codex".to_string());
+    let primary = scope
         .get("primary")
         .or_else(|| object.get("primary_window"))
+        .or_else(|| scope.get("primary_window"))
         .cloned()
         .unwrap_or(Value::Null);
-    let secondary = object
+    let secondary = scope
         .get("secondary")
         .or_else(|| object.get("secondary_window"))
+        .or_else(|| scope.get("secondary_window"))
         .cloned()
         .unwrap_or(Value::Null);
     let captured_at = integer_field(object, &["capturedAt", "captured_at"])
@@ -184,43 +193,11 @@ fn snapshot_from_rate_limit_payload(
         limit_id,
         plan_type: string_field(object, &["planType", "plan_type"]),
         primary_used_percent: number_field(&primary, &["usedPercent", "used_percent"]),
-        primary_window_mins: integer_field_from_nested(
-            &primary,
-            &[
-                "windowDurationMins",
-                "window_minutes",
-                "limit_window_seconds",
-            ],
-        )
-        .map(|value| if value > 1440 { value / 60 } else { value }),
-        primary_resets_at: integer_field_from_nested(
-            &primary,
-            &[
-                "resetsAt",
-                "reset_at",
-                "resetAfterSeconds",
-                "reset_after_seconds",
-            ],
-        ),
+        primary_window_mins: window_minutes(&primary),
+        primary_resets_at: reset_at(&primary, captured_at),
         secondary_used_percent: number_field(&secondary, &["usedPercent", "used_percent"]),
-        secondary_window_mins: integer_field_from_nested(
-            &secondary,
-            &[
-                "windowDurationMins",
-                "window_minutes",
-                "limit_window_seconds",
-            ],
-        )
-        .map(|value| if value > 1440 { value / 60 } else { value }),
-        secondary_resets_at: integer_field_from_nested(
-            &secondary,
-            &[
-                "resetsAt",
-                "reset_at",
-                "resetAfterSeconds",
-                "reset_after_seconds",
-            ],
-        ),
+        secondary_window_mins: window_minutes(&secondary),
+        secondary_resets_at: reset_at(&secondary, captured_at),
         source,
         captured_at,
     })
@@ -247,10 +224,71 @@ fn number_field(value: &Value, keys: &[&str]) -> Option<f64> {
         .find_map(|key| object.get(*key).and_then(Value::as_f64))
 }
 
+fn window_minutes(value: &Value) -> Option<i64> {
+    let object = value.as_object()?;
+    integer_field(object, &["windowDurationMins", "window_minutes"])
+        .or_else(|| integer_field(object, &["limit_window_seconds"]).map(|seconds| seconds / 60))
+}
+
+fn reset_at(value: &Value, captured_at: i64) -> Option<i64> {
+    let object = value.as_object()?;
+    integer_field(object, &["resetsAt", "reset_at"]).or_else(|| {
+        integer_field(object, &["resetAfterSeconds", "reset_after_seconds"])
+            .map(|seconds| captured_at + seconds)
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use super::refresh_profile_limits_from_homes;
     use super::snapshot_from_rate_limit_payload;
+    use crate::db::Database;
+    use crate::models::Profile;
     use crate::models::SnapshotSource;
+    use crate::models::StorageMode;
+    use std::fs;
+    use std::path::Path;
+    use std::path::PathBuf;
+    use uuid::Uuid;
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("cmam-{label}-{}", Uuid::new_v4()));
+            fs::create_dir_all(&path).expect("create temp dir");
+            Self { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn test_profile(base: &Path) -> Profile {
+        Profile {
+            id: "profile-a".into(),
+            display_name: "Profile A".into(),
+            chatgpt_account_id: Some("acct-a".into()),
+            plan_type: Some("team".into()),
+            windows_codex_home: base.join("windows").to_string_lossy().to_string(),
+            wsl_codex_home: "/home/test/.codex/profile-a".into(),
+            windows_storage_mode: StorageMode::File,
+            wsl_storage_mode: StorageMode::File,
+            workspace_id: None,
+            is_limited: false,
+            last_snapshot_at: None,
+            is_active: true,
+        }
+    }
 
     #[test]
     fn parses_local_rate_limit_shape() {
@@ -275,5 +313,96 @@ mod tests {
         assert_eq!(parsed.limit_id, "codex");
         assert_eq!(parsed.primary_window_mins, Some(300));
         assert_eq!(parsed.secondary_window_mins, Some(10080));
+    }
+
+    #[test]
+    fn refresh_from_session_jsonl_marks_profile_limited_and_tracks_windows() {
+        let temp = TempDir::new("rate-session");
+        let db = Database::new(temp.path().join("manager.sqlite3")).expect("db");
+        let profile = test_profile(temp.path());
+        db.upsert_profile(&profile).expect("insert profile");
+
+        let sessions_dir = temp.path().join("windows").join("sessions");
+        fs::create_dir_all(&sessions_dir).expect("create sessions dir");
+        let payload = serde_json::json!({
+            "payload": {
+                "type": "token_count",
+                "info": {
+                    "rate_limits": {
+                        "limit_id": "codex",
+                        "plan_type": "team",
+                        "primary": {
+                            "used_percent": 100.0,
+                            "window_minutes": 300,
+                            "reset_at": 1772882645
+                        },
+                        "secondary": {
+                            "used_percent": 74.0,
+                            "window_minutes": 10080,
+                            "reset_at": 1773208857
+                        }
+                    }
+                }
+            }
+        });
+        fs::write(sessions_dir.join("rollout.jsonl"), format!("{}\n", payload))
+            .expect("write jsonl");
+
+        let refreshed =
+            refresh_profile_limits_from_homes(&db, &profile, &[temp.path().join("windows")])
+                .expect("refresh limits");
+
+        assert_eq!(refreshed.len(), 1);
+        assert_eq!(refreshed[0].primary_window_mins, Some(300));
+        assert_eq!(refreshed[0].secondary_window_mins, Some(10080));
+        assert_eq!(
+            db.get_profile(&profile.id).expect("profile").is_limited,
+            true
+        );
+    }
+
+    #[test]
+    fn refresh_from_logs_sqlite_falls_back_when_no_session_file() {
+        let temp = TempDir::new("rate-logs");
+        let db = Database::new(temp.path().join("manager.sqlite3")).expect("db");
+        let profile = test_profile(temp.path());
+        db.upsert_profile(&profile).expect("insert profile");
+
+        let home = temp.path().join("windows");
+        fs::create_dir_all(&home).expect("create home");
+        let logs = rusqlite::Connection::open(home.join("logs_1.sqlite")).expect("logs");
+        logs.execute(
+            "CREATE TABLE logs (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, message TEXT)",
+            [],
+        )
+        .expect("create logs schema");
+        let payload = serde_json::json!({
+            "type": "codex.rate_limits",
+            "plan_type": "pro",
+            "rate_limits": {
+                "primary": {
+                    "used_percent": 42.0,
+                    "window_minutes": 300,
+                    "reset_at": 1772882645
+                },
+                "secondary": {
+                    "used_percent": 18.0,
+                    "window_minutes": 10080,
+                    "reset_at": 1773208857
+                }
+            }
+        });
+        logs.execute(
+            "INSERT INTO logs (ts, message) VALUES (?1, ?2)",
+            rusqlite::params![1772866969_i64, format!("websocket event: {}", payload)],
+        )
+        .expect("insert log");
+
+        let refreshed = refresh_profile_limits_from_homes(&db, &profile, &[home]).expect("refresh");
+
+        assert_eq!(refreshed.len(), 1);
+        assert_eq!(refreshed[0].plan_type.as_deref(), Some("pro"));
+        assert_eq!(refreshed[0].primary_used_percent, Some(42.0));
+        assert_eq!(refreshed[0].secondary_used_percent, Some(18.0));
     }
 }

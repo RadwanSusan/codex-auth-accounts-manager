@@ -60,6 +60,13 @@ pub enum SessionStatus {
     Unsupported,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ExternalControlScopeKind {
+    WindowsHome,
+    WslDistroHome,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
@@ -140,11 +147,53 @@ pub struct ManagedSession {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ExternalProcessInfo {
+    pub pid: Option<u32>,
+    pub name: String,
+    pub command_line: Option<String>,
+    pub executable_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalRuntimeDetection {
+    pub id: String,
+    pub label: String,
+    pub runtime_kind: RuntimeKind,
+    pub distro_name: Option<String>,
+    pub installation_status: String,
+    pub processes: Vec<ExternalProcessInfo>,
+    pub observed_home: Option<String>,
+    pub observed_account_id: Option<String>,
+    pub matched_profile_id: Option<String>,
+    pub control_scope_id: Option<String>,
+    pub warnings: Vec<String>,
+    pub last_seen_at: Option<i64>,
+    pub can_apply_profile: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalControlScope {
+    pub id: String,
+    pub kind: ExternalControlScopeKind,
+    pub home_path: String,
+    pub shared_across_runtimes: Vec<RuntimeKind>,
+    pub observed_account_id: Option<String>,
+    pub matched_profile_id: Option<String>,
+    pub process_count: usize,
+    pub supports_live_apply: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BootstrapState {
     pub profiles: Vec<Profile>,
     pub latest_snapshots: Vec<RateLimitSnapshotRecord>,
     pub environment: EnvironmentSnapshot,
     pub activities: Vec<ActivityEntry>,
+    pub external_runtime_detections: Vec<ExternalRuntimeDetection>,
+    pub external_control_scopes: Vec<ExternalControlScope>,
     pub sessions: Vec<ManagedSession>,
 }
 

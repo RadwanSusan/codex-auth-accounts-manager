@@ -19,3 +19,90 @@ Accessibility should remain a best-effort default: visible focus states, readabl
 3. Keep the visual language premium and restrained, not theatrical.
 4. Use motion sparingly and only when it reinforces status or transitions.
 5. Preserve high-density utility without collapsing into clutter.
+
+## Testing Workflow
+
+### Fast Verification
+Run these first after any frontend or shell changes:
+
+```bash
+bun run typecheck
+bun run build
+/mnt/c/Users/danal/.cargo/bin/cargo.exe check --manifest-path src-tauri/Cargo.toml
+```
+
+These verify TypeScript, the Vite production build, and the Rust/Tauri compile path.
+
+### Desktop Packaging
+Use this to verify the real desktop bundle path:
+
+```bash
+bun run tauri:build
+```
+
+Expected result:
+- the release `.exe` is produced
+- Windows bundle artifacts are produced under `src-tauri/target/release/bundle/`
+- current known successful outputs:
+  - `msi/Codex Multi-Profile Manager_0.1.0_x64_en-US.msi`
+  - `nsis/Codex Multi-Profile Manager_0.1.0_x64-setup.exe`
+
+Important:
+- The Windows bundler needs an `.ico` icon declared in `src-tauri/tauri.conf.json`
+- current config relies on:
+  - `bundle.icon = ["icons/icon.ico"]`
+
+### Browser Smoke Suite
+There is a browser-based smoke suite for the desktop shell:
+
+```bash
+bun run test:smoke
+```
+
+Files:
+- `playwright.config.ts`
+- `tests/smoke/app.spec.ts`
+- `src/lib/mock-api.ts`
+
+Behavior:
+- The smoke suite runs the app through Vite on `127.0.0.1:4174`
+- It does **not** require the real Tauri backend
+- `src/lib/api.ts` falls back to `mockInvoke(...)` when `window.__TAURI_INTERNALS__.invoke` is unavailable
+- Playwright is configured to use an installed Chromium binary from `%LOCALAPPDATA%\\ms-playwright` if present
+
+Current smoke coverage:
+1. Desktop shell loads and shows the primary workspace content
+2. Runtime switching works and updates the runtime overview
+3. Profile selection works and `More details` / `Advanced` disclosures open
+
+### Manual Smoke Pass
+After automated checks pass, validate these manually in the running desktop app:
+- runtime rail switching
+- profile selection in the panel
+- create profile
+- refresh limits
+- refresh auth
+- set default profile
+- import existing homes
+- detect WSL distros
+- start Windows CLI / WSL CLI / Desktop app
+- sync homes
+- hot-swap / force relaunch flows
+
+### Dev Runtime Notes
+- `bun run tauri:dev` can fail if a stale Vite dev server is already using port `1420`
+- `cargo run` can fail with Windows file-lock errors if a previous debug app instance is still running
+- if that happens, check for:
+  - a running `node` process serving Vite for this repo
+  - a running `codex-auth-accounts-manager.exe` process from `src-tauri/target/debug/`
+
+### Testing Principle
+Prefer this order:
+1. `typecheck`
+2. `build`
+3. `cargo check`
+4. `tauri:build`
+5. `test:smoke`
+6. manual desktop smoke pass
+
+This keeps failures easy to localize: static/frontend, Rust/Tauri compile, packaging, mocked UI flow, then live desktop behavior.

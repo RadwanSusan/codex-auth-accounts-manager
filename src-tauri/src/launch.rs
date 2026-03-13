@@ -225,7 +225,7 @@ fn build_command(
 ) -> Result<Command> {
     match runtime {
         RuntimeKind::WindowsCli | RuntimeKind::DesktopApp => {
-            let mut command = Command::new(executable);
+            let mut command = environment::command_for_windows_launcher(executable);
             command.env("CODEX_HOME", session_home_windows_path);
             if let Some(working_dir) = working_dir {
                 command.current_dir(working_dir);

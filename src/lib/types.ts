@@ -2,6 +2,8 @@ export type StorageMode = "file" | "keyring" | "auto" | "ephemeral" | "unsupport
 export type RuntimeKind = "windowsCli" | "wslCli" | "desktopApp";
 export type SnapshotSource = "appServer" | "sessionJsonl" | "logsSqlite" | "manual";
 export type SessionStatus = "running" | "paused" | "relaunching" | "exited" | "unsupported";
+export type ExternalControlScopeKind = "windowsHome" | "wslDistroHome";
+export type InstallationStatus = "detected" | "missing" | "unsupported";
 
 export interface Profile {
   id: string;
@@ -69,25 +71,51 @@ export interface ManagedSession {
   sessionCodexHome: string;
 }
 
+export interface ExternalProcessInfo {
+  pid: number | null;
+  name: string;
+  commandLine: string | null;
+  executablePath: string | null;
+}
+
+export interface ExternalRuntimeDetection {
+  id: string;
+  label: string;
+  runtimeKind: RuntimeKind;
+  distroName: string | null;
+  installationStatus: InstallationStatus;
+  processes: ExternalProcessInfo[];
+  observedHome: string | null;
+  observedAccountId: string | null;
+  matchedProfileId: string | null;
+  controlScopeId: string | null;
+  warnings: string[];
+  lastSeenAt: number | null;
+  canApplyProfile: boolean;
+}
+
+export interface ExternalControlScope {
+  id: string;
+  kind: ExternalControlScopeKind;
+  homePath: string;
+  sharedAcrossRuntimes: RuntimeKind[];
+  observedAccountId: string | null;
+  matchedProfileId: string | null;
+  processCount: number;
+  supportsLiveApply: boolean;
+}
+
 export interface BootstrapState {
   profiles: Profile[];
   latestSnapshots: RateLimitSnapshotRecord[];
   environment: EnvironmentSnapshot;
   activities: ActivityEntry[];
+  externalRuntimeDetections: ExternalRuntimeDetection[];
+  externalControlScopes: ExternalControlScope[];
   sessions: ManagedSession[];
 }
 
 export interface ActionResponse<T> {
   message: string;
   data: T;
-}
-
-export interface AuthPayload {
-  authMode: "chatgpt" | "apikey" | "chatgptAuthTokens" | null;
-  openaiApiKey: string | null;
-  idToken: string | null;
-  accessToken: string | null;
-  refreshToken: string | null;
-  accountId: string | null;
-  lastRefresh: string | null;
 }
