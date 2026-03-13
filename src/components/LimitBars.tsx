@@ -7,7 +7,9 @@ interface LimitBarsProps {
 
 export function LimitBars({ snapshot }: LimitBarsProps) {
   if (!snapshot) {
-    return <div className="empty-state subtle">No rate-limit snapshot captured yet.</div>;
+    return (
+      <div className="empty-state subtle">No rate-limit snapshot captured yet.</div>
+    );
   }
 
   const rows = [
@@ -25,19 +27,16 @@ export function LimitBars({ snapshot }: LimitBarsProps) {
 
   if (rows.length === 0) {
     return (
-      <div className="empty-state subtle">
-        Snapshot recorded from <strong>{snapshot.source}</strong>, but no primary or secondary
-        windows were present.
-      </div>
+      <div className="empty-state subtle">No primary or secondary window was recorded.</div>
     );
   }
 
   return (
-    <div className="limit-bars">
+    <div className="limit-bars" aria-label="Rate-limit windows">
       {rows.map((row) => (
         <div className="limit-row" key={`${row.label}-${row.reset}`}>
           <div className="limit-row-header">
-            <span>{row.label}</span>
+            <strong>{row.label}</strong>
             <span>{row.percent}%</span>
           </div>
           <div className="bar-track">
@@ -52,4 +51,3 @@ export function LimitBars({ snapshot }: LimitBarsProps) {
     </div>
   );
 }
-

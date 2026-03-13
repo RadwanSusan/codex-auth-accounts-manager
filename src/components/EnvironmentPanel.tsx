@@ -1,65 +1,94 @@
-import type { EnvironmentSnapshot } from "../lib/types";
+import type { EnvironmentSnapshot, RuntimeKind } from "../lib/types";
 
 interface EnvironmentPanelProps {
   environment: EnvironmentSnapshot;
+  runtime: RuntimeKind;
+  profileCount: number;
   onImportExisting: () => Promise<void>;
   onDetectWsl: () => Promise<void>;
 }
 
+function runtimeLabel(runtime: RuntimeKind) {
+  if (runtime === "windowsCli") {
+    return "Windows CLI";
+  }
+
+  if (runtime === "wslCli") {
+    return "WSL CLI";
+  }
+
+  return "Desktop app";
+}
+
 export function EnvironmentPanel({
   environment,
+  runtime,
+  profileCount,
   onImportExisting,
   onDetectWsl,
 }: EnvironmentPanelProps) {
+  const executable =
+    environment.detectedExecutables.find((entry) => entry.kind === runtime) ?? null;
+
   return (
-    <section className="environment-panel">
-      <div className="panel-header">
+    <div className="environment-content">
+      <div className="runtime-summary">
         <div>
-          <p className="eyebrow">Environment</p>
-          <h2>Windows-hosted manager, WSL-aware runtime graph</h2>
+          <strong>{runtimeLabel(runtime)}</strong>
+          <p>{profileCount} profiles available in this runtime.</p>
         </div>
-        <div className="toolbar">
+        <span className={`status-tag ${executable?.status === "detected" ? "ok" : "neutral"}`}>
+          {executable?.status ?? "unknown"}
+        </span>
+      </div>
+
+      <dl className="detail-grid">
+        <div>
+          <dt>Executable</dt>
+          <dd>
+            <code>{executable?.path ?? "Not detected"}</code>
+          </dd>
+        </div>
+        <div>
+          <dt>App data root</dt>
+          <dd>
+            <code>{environment.appDataRoot}</code>
+          </dd>
+        </div>
+        {runtime === "windowsCli" ? (
+          <div>
+            <dt>Windows home</dt>
+            <dd>
+              <code>{environment.windowsDefaultCodexHome ?? "Not detected"}</code>
+            </dd>
+          </div>
+        ) : null}
+        {runtime === "wslCli" ? (
+          <>
+            <div>
+              <dt>WSL home</dt>
+              <dd>
+                <code>{environment.wslDefaultCodexHome ?? "Not detected"}</code>
+              </dd>
+            </div>
+            <div>
+              <dt>Distros</dt>
+              <dd>{environment.availableDistros.join(", ") || "No distro found"}</dd>
+            </div>
+          </>
+        ) : null}
+      </dl>
+
+      <div className="button-row secondary-row">
+        <button className="secondary" onClick={onImportExisting}>
+          Import existing homes
+        </button>
+        {runtime === "wslCli" ? (
           <button className="secondary" onClick={onDetectWsl}>
             Detect distros
           </button>
-          <button onClick={onImportExisting}>Import existing Codex homes</button>
-        </div>
+        ) : null}
       </div>
-
-      <div className="environment-grid">
-        <div className="environment-card">
-          <span>App data root</span>
-          <code>{environment.appDataRoot}</code>
-        </div>
-        <div className="environment-card">
-          <span>Windows default home</span>
-          <code>{environment.windowsDefaultCodexHome ?? "Not detected"}</code>
-        </div>
-        <div className="environment-card">
-          <span>WSL default home</span>
-          <code>{environment.wslDefaultCodexHome ?? "Not detected"}</code>
-        </div>
-        <div className="environment-card">
-          <span>WSL distros</span>
-          <strong>{environment.availableDistros.join(", ") || "No distro found"}</strong>
-        </div>
-      </div>
-
-      <div className="executables-grid">
-        {environment.detectedExecutables.map((executable) => (
-          <div className="executable-card" key={executable.kind}>
-            <div className="profile-card-top">
-              <strong>{executable.kind}</strong>
-              <span className={`pill ${executable.status === "detected" ? "good" : "warn"}`}>
-                {executable.status}
-              </span>
-            </div>
-            <code>{executable.path ?? "No executable path detected"}</code>
-            <p>{executable.note}</p>
-          </div>
-        ))}
-      </div>
-    </section>
+    </div>
   );
 }
-

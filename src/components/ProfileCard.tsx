@@ -1,109 +1,56 @@
-import type { ManagedSession, Profile, RateLimitSnapshotRecord } from "../lib/types";
-import { formatTimestamp } from "../lib/format";
-import { LimitBars } from "./LimitBars";
+import type { Profile, RateLimitSnapshotRecord, RuntimeKind } from "../lib/types";
 
 interface ProfileCardProps {
   profile: Profile;
   snapshot?: RateLimitSnapshotRecord;
-  sessions: ManagedSession[];
-  onSwitch: (profileId: string) => Promise<void>;
-  onRefreshLimits: (profileId: string) => Promise<void>;
-  onRefreshAuth: (profileId: string) => Promise<void>;
-  onSyncHomes: (profileId: string) => Promise<void>;
-  onStartWindowsCli: (profileId: string) => Promise<void>;
-  onStartWslCli: (profileId: string) => Promise<void>;
-  onStartDesktopApp: (profileId: string) => Promise<void>;
+  sessionsCount: number;
+  runtime: RuntimeKind;
+  isSelected: boolean;
+  onSelect: (profileId: string) => void;
+}
+
+function detail(value: string | null | undefined, fallback: string) {
+  return value && value.trim() ? value : fallback;
+}
+
+function runtimeStoreLabel(profile: Profile, runtime: RuntimeKind) {
+  if (runtime === "wslCli") {
+    return profile.wslStorageMode;
+  }
+
+  return profile.windowsStorageMode;
 }
 
 export function ProfileCard({
   profile,
   snapshot,
-  sessions,
-  onSwitch,
-  onRefreshLimits,
-  onRefreshAuth,
-  onSyncHomes,
-  onStartWindowsCli,
-  onStartWslCli,
-  onStartDesktopApp,
+  sessionsCount,
+  runtime,
+  isSelected,
+  onSelect,
 }: ProfileCardProps) {
+  const primaryPercent =
+    snapshot?.primaryUsedPercent !== null && snapshot?.primaryUsedPercent !== undefined
+      ? `${Math.round(snapshot.primaryUsedPercent)}%`
+      : null;
+
   return (
-    <article className={`profile-card ${profile.isActive ? "active" : ""}`}>
-      <div className="profile-card-top">
-        <div>
-          <p className="eyebrow">Profile</p>
-          <h3>{profile.displayName}</h3>
-        </div>
-        <span className={`pill ${profile.isLimited ? "danger" : "good"}`}>
-          {profile.isLimited ? "Limited" : "Launchable"}
-        </span>
+    <button
+      type="button"
+      className={`panel-profile-item ${isSelected ? "selected" : ""}`}
+      onClick={() => onSelect(profile.id)}
+      aria-pressed={isSelected}
+    >
+      <div className="panel-profile-row">
+        <strong>{profile.displayName}</strong>
+        <span>{profile.isLimited ? "limited" : "ready"}</span>
       </div>
-
-      <div className="profile-meta">
-        <div>
-          <span>Account</span>
-          <strong>{profile.chatgptAccountId ?? "Unknown"}</strong>
-        </div>
-        <div>
-          <span>Plan</span>
-          <strong>{profile.planType ?? "Unknown"}</strong>
-        </div>
-        <div>
-          <span>Workspace</span>
-          <strong>{profile.workspaceId ?? "Any"}</strong>
-        </div>
-        <div>
-          <span>Last snapshot</span>
-          <strong>{formatTimestamp(profile.lastSnapshotAt)}</strong>
-        </div>
-      </div>
-
-      <LimitBars snapshot={snapshot} />
-
-      <div className="path-grid">
-        <div>
-          <span>Windows `CODEX_HOME`</span>
-          <code>{profile.windowsCodexHome}</code>
-        </div>
-        <div>
-          <span>WSL `CODEX_HOME`</span>
-          <code>{profile.wslCodexHome}</code>
-        </div>
-      </div>
-
-      <div className="storage-grid">
-        <div>
-          <span>Windows store</span>
-          <strong>{profile.windowsStorageMode}</strong>
-        </div>
-        <div>
-          <span>WSL store</span>
-          <strong>{profile.wslStorageMode}</strong>
-        </div>
-        <div>
-          <span>Managed sessions</span>
-          <strong>{sessions.length}</strong>
-        </div>
-      </div>
-
-      <div className="action-grid">
-        <button className="secondary" onClick={() => onSwitch(profile.id)}>
-          {profile.isActive ? "Active profile" : "Set active"}
-        </button>
-        <button className="secondary" onClick={() => onRefreshLimits(profile.id)}>
-          Refresh limits
-        </button>
-        <button className="secondary" onClick={() => onRefreshAuth(profile.id)}>
-          Refresh auth
-        </button>
-        <button className="secondary" onClick={() => onSyncHomes(profile.id)}>
-          Sync homes
-        </button>
-        <button onClick={() => onStartWindowsCli(profile.id)}>Start Windows CLI</button>
-        <button onClick={() => onStartWslCli(profile.id)}>Start WSL CLI</button>
-        <button onClick={() => onStartDesktopApp(profile.id)}>Start Desktop App</button>
-      </div>
-    </article>
+      <span>{detail(profile.planType, "Unknown plan")}</span>
+      <span>{runtimeStoreLabel(profile, runtime)}</span>
+      <span>
+        {primaryPercent ? `${primaryPercent} primary` : "No limit sample"}
+        {sessionsCount ? ` · ${sessionsCount} active` : ""}
+      </span>
+    </button>
   );
 }
-
