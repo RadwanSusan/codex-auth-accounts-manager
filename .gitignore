@@ -7,7 +7,12 @@ src-tauri/gen
 *.db
 *.db-shm
 *.db-wal
+.env
+.env.*
+!.env.example
 .agents
 .claude
 skills-lock.json
 /tmp
+test-results
+playwright-report

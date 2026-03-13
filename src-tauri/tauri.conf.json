@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Codex Multi-Profile Manager",
   "version": "0.1.0",
-  "identifier": "com.danal.codexauthaccountsmanager",
+  "identifier": "io.github.codexauthaccountsmanager",
   "build": {
     "beforeDevCommand": "bun run dev",
     "beforeBuildCommand": "bun run build",

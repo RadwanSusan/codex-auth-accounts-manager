@@ -33,6 +33,20 @@ type CommandMap = {
 type CommandName = keyof CommandMap;
 
 const now = Math.floor(Date.now() / 1000);
+const MOCK_WINDOWS_USER = "example";
+const MOCK_WSL_USER = "example";
+const MOCK_APP_DATA_ROOT =
+  `C:\\Users\\${MOCK_WINDOWS_USER}\\AppData\\Roaming\\CodexAuthAccountsManager`;
+const MOCK_WINDOWS_DEFAULT_CODEX_HOME = `C:\\Users\\${MOCK_WINDOWS_USER}\\.codex`;
+const MOCK_WSL_DEFAULT_CODEX_HOME = `/home/${MOCK_WSL_USER}/.codex`;
+
+function mockWindowsProfileHome(profileId: string) {
+  return `${MOCK_APP_DATA_ROOT}\\profiles\\windows\\${profileId}\\codex-home`;
+}
+
+function mockWslProfileHome(profileId: string) {
+  return `${MOCK_WSL_DEFAULT_CODEX_HOME}/${profileId}`;
+}
 
 const mockProfiles: Profile[] = [
   {
@@ -40,8 +54,8 @@ const mockProfiles: Profile[] = [
     displayName: "Pro Workspace",
     chatgptAccountId: "acct-pro-001",
     planType: "pro",
-    windowsCodexHome: "C:\\Users\\danal\\AppData\\Roaming\\CodexAuthAccountsManager\\profiles\\windows\\profile-win\\codex-home",
-    wslCodexHome: "/home/danal/.codex/pro",
+    windowsCodexHome: mockWindowsProfileHome("profile-win"),
+    wslCodexHome: mockWslProfileHome("pro"),
     windowsStorageMode: "file",
     wslStorageMode: "file",
     workspaceId: "ws-pro",
@@ -54,8 +68,8 @@ const mockProfiles: Profile[] = [
     displayName: "Team Workspace",
     chatgptAccountId: "acct-team-002",
     planType: "team",
-    windowsCodexHome: "C:\\Users\\danal\\AppData\\Roaming\\CodexAuthAccountsManager\\profiles\\windows\\profile-team\\codex-home",
-    wslCodexHome: "/home/danal/.codex/team",
+    windowsCodexHome: mockWindowsProfileHome("profile-team"),
+    wslCodexHome: mockWslProfileHome("team"),
     windowsStorageMode: "file",
     wslStorageMode: "file",
     workspaceId: "ws-team",
@@ -68,8 +82,8 @@ const mockProfiles: Profile[] = [
     displayName: "Pending account",
     chatgptAccountId: null,
     planType: null,
-    windowsCodexHome: "C:\\Users\\danal\\AppData\\Roaming\\CodexAuthAccountsManager\\profiles\\windows\\profile-pending\\codex-home",
-    wslCodexHome: "/home/danal/.codex/pending",
+    windowsCodexHome: mockWindowsProfileHome("profile-pending"),
+    wslCodexHome: mockWslProfileHome("pending"),
     windowsStorageMode: "file",
     wslStorageMode: "file",
     workspaceId: null,
@@ -109,14 +123,14 @@ const mockSnapshots: RateLimitSnapshotRecord[] = [
 ];
 
 const mockEnvironment: EnvironmentSnapshot = {
-  appDataRoot: "C:\\Users\\danal\\AppData\\Roaming\\CodexAuthAccountsManager",
-  windowsDefaultCodexHome: "C:\\Users\\danal\\.codex",
-  wslDefaultCodexHome: "/home/danal/.codex",
+  appDataRoot: MOCK_APP_DATA_ROOT,
+  windowsDefaultCodexHome: MOCK_WINDOWS_DEFAULT_CODEX_HOME,
+  wslDefaultCodexHome: MOCK_WSL_DEFAULT_CODEX_HOME,
   availableDistros: ["Ubuntu-24.04"],
   detectedExecutables: [
     {
       kind: "windowsCli",
-      path: "C:\\home\\radwansusan90\\.npm-global\\codex.cmd",
+      path: `C:\\Users\\${MOCK_WINDOWS_USER}\\AppData\\Roaming\\npm\\codex.cmd`,
       status: "detected",
       note: "Windows Codex CLI path detected.",
       detectedAt: now - 300,
@@ -191,7 +205,7 @@ const mockControlScopes: ExternalControlScope[] = [
   {
     id: "windows-home",
     kind: "windowsHome",
-    homePath: "C:\\Users\\danal\\.codex",
+    homePath: MOCK_WINDOWS_DEFAULT_CODEX_HOME,
     sharedAcrossRuntimes: ["windowsCli", "desktopApp"],
     observedAccountId: "acct-pro-001",
     matchedProfileId: "profile-win",
@@ -201,7 +215,7 @@ const mockControlScopes: ExternalControlScope[] = [
   {
     id: "wsl-home:Ubuntu-24.04",
     kind: "wslDistroHome",
-    homePath: "/home/danal/.codex",
+    homePath: MOCK_WSL_DEFAULT_CODEX_HOME,
     sharedAcrossRuntimes: ["wslCli"],
     observedAccountId: "acct-pro-001",
     matchedProfileId: "profile-win",
@@ -221,11 +235,11 @@ const mockDetections: ExternalRuntimeDetection[] = [
       mockProcess(
         32010,
         "node.exe",
-        "node C:\\Users\\danal\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js",
+        `node C:\\Users\\${MOCK_WINDOWS_USER}\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js`,
         "C:\\Program Files\\nodejs\\node.exe",
       ),
     ],
-    observedHome: "C:\\Users\\danal\\.codex",
+    observedHome: MOCK_WINDOWS_DEFAULT_CODEX_HOME,
     observedAccountId: "acct-pro-001",
     matchedProfileId: "profile-win",
     controlScopeId: "windows-home",
@@ -247,7 +261,7 @@ const mockDetections: ExternalRuntimeDetection[] = [
         executablePath: null,
       },
     ],
-    observedHome: "/home/danal/.codex",
+    observedHome: MOCK_WSL_DEFAULT_CODEX_HOME,
     observedAccountId: "acct-pro-001",
     matchedProfileId: "profile-win",
     controlScopeId: "wsl-home:Ubuntu-24.04",
@@ -269,7 +283,7 @@ const mockDetections: ExternalRuntimeDetection[] = [
         "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.311.2262.0_x64__2p2nqsd0c76g0\\app\\Codex.exe",
       ),
     ],
-    observedHome: "C:\\Users\\danal\\.codex",
+    observedHome: MOCK_WINDOWS_DEFAULT_CODEX_HOME,
     observedAccountId: "acct-pro-001",
     matchedProfileId: "profile-win",
     controlScopeId: "windows-home",
@@ -381,8 +395,8 @@ export async function mockInvoke<TCommand extends CommandName>(
         displayName: args.displayName,
         chatgptAccountId: null,
         planType: "pro",
-        windowsCodexHome: `C:\\Users\\danal\\AppData\\Roaming\\CodexAuthAccountsManager\\profiles\\windows\\${state.profiles.length + 1}\\codex-home`,
-        wslCodexHome: `/home/danal/.codex/${state.profiles.length + 1}`,
+        windowsCodexHome: mockWindowsProfileHome(String(state.profiles.length + 1)),
+        wslCodexHome: mockWslProfileHome(String(state.profiles.length + 1)),
         windowsStorageMode: "file",
         wslStorageMode: "file",
         workspaceId: args.workspaceId,
@@ -400,8 +414,8 @@ export async function mockInvoke<TCommand extends CommandName>(
         displayName: "Pending account",
         chatgptAccountId: null,
         planType: null,
-        windowsCodexHome: `C:\\Users\\danal\\AppData\\Roaming\\CodexAuthAccountsManager\\profiles\\windows\\login-${state.profiles.length + 1}\\codex-home`,
-        wslCodexHome: `/home/danal/.codex/login-${state.profiles.length + 1}`,
+        windowsCodexHome: mockWindowsProfileHome(`login-${state.profiles.length + 1}`),
+        wslCodexHome: mockWslProfileHome(`login-${state.profiles.length + 1}`),
         windowsStorageMode: "file",
         wslStorageMode: "file",
         workspaceId: args.workspaceId,

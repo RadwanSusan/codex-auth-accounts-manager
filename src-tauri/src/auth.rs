@@ -324,7 +324,7 @@ mod tests {
 
     #[test]
     fn keyring_key_matches_cli_prefix_shape() {
-        let key = compute_keyring_key(Path::new("C:\\Users\\danal\\.codex"));
+        let key = compute_keyring_key(Path::new("C:\\Users\\example\\.codex"));
         assert!(key.starts_with("cli|"));
         assert_eq!(key.len(), 20);
     }

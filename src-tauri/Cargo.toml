@@ -1,8 +1,10 @@
 [package]
 name = "codex-auth-accounts-manager"
 version = "0.1.0"
-description = "Experimental Codex multi-profile manager for Windows and WSL"
-authors = ["Codex"]
+description = "Desktop manager for Codex auth accounts across Windows, WSL, and the Codex desktop app"
+authors = ["Codex Auth Accounts Manager contributors"]
+license = "MIT"
+repository = "https://github.com/RadwanSusan/codex-auth-accounts-manager"
 edition = "2021"
 
 [lib]
@@ -26,4 +28,3 @@ thiserror = "2.0"
 uuid = { version = "1.15", features = ["serde", "v4"] }
 walkdir = "2.5"
 which = "7.0"
-

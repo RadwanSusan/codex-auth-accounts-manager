@@ -850,7 +850,7 @@ mod tests {
     #[test]
     fn windows_cli_filter_prefers_node_backed_codex_processes() {
         let processes = parse_windows_process_snapshot(
-            r#"[{"ProcessId":12,"Name":"cmd.exe","ExecutablePath":"C:\\Windows\\System32\\cmd.exe","CommandLine":"cmd.exe /c codex.cmd"},{"ProcessId":16,"Name":"node.exe","ExecutablePath":"C:\\Program Files\\nodejs\\node.exe","CommandLine":"node C:\\Users\\danal\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js"},{"ProcessId":20,"Name":"Codex.exe","ExecutablePath":"C:\\Program Files\\WindowsApps\\OpenAI.Codex\\app\\Codex.exe","CommandLine":"Codex.exe"}]"#,
+            r#"[{"ProcessId":12,"Name":"cmd.exe","ExecutablePath":"C:\\Windows\\System32\\cmd.exe","CommandLine":"cmd.exe /c codex.cmd"},{"ProcessId":16,"Name":"node.exe","ExecutablePath":"C:\\Program Files\\nodejs\\node.exe","CommandLine":"node C:\\Users\\example\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js"},{"ProcessId":20,"Name":"Codex.exe","ExecutablePath":"C:\\Program Files\\WindowsApps\\OpenAI.Codex\\app\\Codex.exe","CommandLine":"Codex.exe"}]"#,
         )
         .expect("parse processes");
 
@@ -878,7 +878,7 @@ mod tests {
         let mut scopes = vec![ExternalControlScope {
             id: "windows-home".into(),
             kind: ExternalControlScopeKind::WindowsHome,
-            home_path: "C:\\Users\\danal\\.codex".into(),
+            home_path: "C:\\Users\\example\\.codex".into(),
             shared_across_runtimes: vec![RuntimeKind::WindowsCli, RuntimeKind::DesktopApp],
             observed_account_id: None,
             matched_profile_id: None,

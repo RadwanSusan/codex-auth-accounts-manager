@@ -349,17 +349,17 @@ mod tests {
 
     #[test]
     fn where_selection_prefers_real_windows_launchers() {
-        let stdout = br"C:\Users\danal\AppData\Roaming\npm\codex
-C:\Users\danal\AppData\Roaming\npm\codex.cmd
+        let stdout = br"C:\Users\example\AppData\Roaming\npm\codex
+C:\Users\example\AppData\Roaming\npm\codex.cmd
 ";
 
         let selected = preferred_where_match(stdout).expect("select launcher");
-        assert_eq!(selected, r"C:\Users\danal\AppData\Roaming\npm\codex.cmd");
+        assert_eq!(selected, r"C:\Users\example\AppData\Roaming\npm\codex.cmd");
     }
 
     #[test]
     fn batch_launchers_are_wrapped_through_cmd() {
-        let command = command_for_windows_launcher(r"C:\Users\danal\AppData\Roaming\npm\codex.cmd");
+        let command = command_for_windows_launcher(r"C:\Users\example\AppData\Roaming\npm\codex.cmd");
         let args: Vec<_> = command.get_args().collect();
 
         assert_eq!(command.get_program(), OsStr::new("cmd.exe"));
@@ -367,7 +367,7 @@ C:\Users\danal\AppData\Roaming\npm\codex.cmd
             args,
             vec![
                 OsStr::new("/C"),
-                OsStr::new(r"C:\Users\danal\AppData\Roaming\npm\codex.cmd")
+                OsStr::new(r"C:\Users\example\AppData\Roaming\npm\codex.cmd")
             ]
         );
     }
